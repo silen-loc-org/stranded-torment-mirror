@@ -1,34 +1,44 @@
 use macroquad::prelude::*;
 
+mod entities;
+mod game;
 mod game_icons;
+mod grid;
+mod render;
+mod turns;
 
-#[macroquad::main("Torment")]
+use game::Game;
+use game_icons::IconColor;
+
+fn window_conf() -> Conf {
+    Conf {
+        window_title: "Torment — Aislinn's Trial".to_owned(),
+        window_width: 1100,
+        window_height: 760,
+        window_resizable: true,
+        ..Default::default()
+    }
+}
+
+#[macroquad::main(window_conf)]
 async fn main() {
-    let icon = game_icons::load_image(
-        "abstract-119.svg",
-        game_icons::IconColor::Black,
-        game_icons::IconColor::Red,
+    let dash_icon = game_icons::load_image(
+        "tarot-07-the-chariot.svg",
+        IconColor::Black,
+        IconColor::White,
     )
     .await;
-
+    let spell_icon = game_icons::load_image(
+        "tarot-01-the-magician.svg",
+        IconColor::Red,
+        IconColor::White,
+    )
+    .await;
+    let mut game = Game::new(dash_icon, spell_icon);
     loop {
-        clear_background(Color::from_rgba(35, 35, 35, 255));
-
-        let scale = (screen_width() / icon.width())
-            .min(screen_height() / icon.height())
-            .min(1.0);
-        let size = vec2(icon.width() * scale, icon.height() * scale);
-        draw_texture_ex(
-            &icon,
-            (screen_width() - size.x) / 2.0,
-            (screen_height() - size.y) / 2.0,
-            WHITE,
-            DrawTextureParams {
-                dest_size: Some(size),
-                ..Default::default()
-            },
-        );
-
+        let dt = get_frame_time().min(0.1);
+        game.update(dt);
+        game.draw();
         next_frame().await;
     }
 }

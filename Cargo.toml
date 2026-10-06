@@ -3,6 +3,10 @@ name = "torment"
 version = "0.1.0"
 edition = "2024"
 
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+
 [dependencies]
 macroquad = { version = "0.4.16", features = ["audio", "log", "log-rs"] }
 # SVG rasterization for game_icons/. No font/text/image features needed for these simple SVGs.
