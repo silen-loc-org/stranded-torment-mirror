@@ -1,0 +1,21 @@
+[tools]
+rust = { version = "1.99" }
+"cargo-binstall" = "latest"
+"cargo:cargo-nextest" = "latest"
+"cargo:cargo-watch" = "latest"
+watchexec = "2.7.0"
+
+[tasks.run]
+run = 'cargo run'
+
+[tasks.verify]
+run = ['cargo fmt --check', 'cargo clippy --all-targets', 'cargo nextest run']
+
+[tasks.test]
+run = 'cargo nextest run'
+
+[tasks.fmt]
+run = ['cargo fmt', 'cargo clippy --fix --all-targets --allow-dirty']
+
+[tasks.watch]
+run = 'watchexec --exts rs,css,js -r cargo run'
