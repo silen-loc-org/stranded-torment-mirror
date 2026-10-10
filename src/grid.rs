@@ -78,6 +78,10 @@ impl Grid {
     pub fn is_floor(&self, pos: Pos) -> bool {
         self.tile(pos) == Some(Tile::Floor)
     }
+
+    pub fn is_player_side(&self, pos: Pos) -> bool {
+        pos.x < self.width && pos.y >= self.height / 2 && pos.y < self.height
+    }
 }
 
 #[cfg(test)]
@@ -104,5 +108,16 @@ mod tests {
         let fractional = start.move_toward(goal, 0.75);
         assert_eq!(fractional, ArenaPos { x: 1.25, y: 0.5 });
         assert_eq!(goal.move_toward(start, 8.0), start);
+    }
+
+    #[test]
+    fn player_side_is_the_bottom_half_and_rejects_out_of_bounds_tiles() {
+        let grid = Grid::arena();
+
+        assert!(!grid.is_player_side(Pos::new(2, 5)));
+        assert!(grid.is_player_side(Pos::new(2, 6)));
+        assert!(grid.is_player_side(Pos::new(13, 11)));
+        assert!(!grid.is_player_side(Pos::new(14, 6)));
+        assert!(!grid.is_player_side(Pos::new(13, 12)));
     }
 }

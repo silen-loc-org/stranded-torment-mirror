@@ -1,9 +1,9 @@
 use macroquad::prelude::*;
 
-use crate::entities::Entity;
+use crate::entities::{CombatRole, Entity};
 use crate::grid::{ArenaPos, Grid, Pos};
 use crate::pathfinding::{ArenaBounds, Obstacle, find_path_to_range};
-use crate::render::{Camera, Projectile};
+use crate::render::{Camera, MeleeStrike, Projectile};
 use std::collections::VecDeque;
 
 mod ui;
@@ -44,6 +44,7 @@ pub(crate) struct Game {
     next_actor: usize,
     action_timer: f32,
     projectiles: Vec<Projectile>,
+    melee_strikes: Vec<MeleeStrike>,
     message: String,
     message_timer: f32,
 }
@@ -66,6 +67,7 @@ impl Game {
             next_actor: 0,
             action_timer: 0.0,
             projectiles: Vec::new(),
+            melee_strikes: Vec::new(),
             message: String::new(),
             message_timer: 0.0,
         };
@@ -79,15 +81,13 @@ impl Game {
             Entity::aislinn(Pos::new(0, 0)),
             Entity::finella(Pos::new(0, 0)),
         ];
-        self.enemies = vec![
-            Entity::enemy(Pos::new(10, 4)),
-            Entity::enemy(Pos::new(10, 7)),
-        ];
+        self.enemies = vec![Entity::enemy(Pos::new(4, 2)), Entity::enemy(Pos::new(9, 2))];
         self.phase = Phase::Setup;
         self.selected_unit = None;
         self.next_actor = 0;
         self.action_timer = 0.0;
         self.projectiles.clear();
+        self.melee_strikes.clear();
         self.show_message("Arrange your units, then start the battle.");
     }
 
@@ -104,6 +104,10 @@ impl Game {
                 .enemies
                 .iter()
                 .any(|unit| unit.hp > 0 && unit.placement == pos)
+    }
+
+    fn can_place_player_at(&self, pos: Pos) -> bool {
+        self.grid.is_player_side(pos) && self.grid.is_floor(pos) && !self.occupied(pos)
     }
 
     fn begin_combat(&mut self) {
@@ -157,7 +161,7 @@ impl Game {
                     return;
                 }
                 if let Some(selection) = self.selected_unit {
-                    if pos.x < 6 && self.grid.is_floor(pos) && !self.occupied(pos) {
+                    if self.can_place_player_at(pos) {
                         match selection {
                             UnitSelection::Bench(index) => {
                                 let mut unit = self.bench.remove(index);
@@ -281,15 +285,18 @@ impl Game {
                     self.enemies[enemy_index].attack.cooldown;
                 self.show_message(format!("{actor_name} hits for {damage} damage."));
             }
-            self.projectiles.push(Projectile::new(
-                actor_pos,
-                target_pos,
-                if actor_is_hero {
-                    Color::from_rgba(144, 255, 169, 255)
-                } else {
-                    Color::from_rgba(255, 120, 118, 255)
-                },
-            ));
+            let attack_color = if actor_is_hero {
+                Color::from_rgba(144, 255, 169, 255)
+            } else {
+                Color::from_rgba(255, 120, 118, 255)
+            };
+            if actor_role == CombatRole::Melee {
+                self.melee_strikes
+                    .push(MeleeStrike::new(actor_pos, target_pos, attack_color));
+            } else {
+                self.projectiles
+                    .push(Projectile::new(actor_pos, target_pos, attack_color));
+            }
         } else if !can_attack {
             let path = find_path_to_range(
                 actor_pos,
@@ -357,6 +364,17 @@ impl Game {
         }
     }
 
+    fn update_attack_effects(&mut self, dt: f32) {
+        for projectile in &mut self.projectiles {
+            projectile.elapsed += dt;
+        }
+        self.projectiles.retain(|projectile| !projectile.finished());
+        for strike in &mut self.melee_strikes {
+            strike.elapsed += dt;
+        }
+        self.melee_strikes.retain(|strike| !strike.finished());
+    }
+
     pub(crate) fn update(&mut self, dt: f32) {
         self.camera.update();
         self.message_timer = (self.message_timer - dt).max(0.0);
@@ -366,10 +384,7 @@ impl Game {
         for enemy in &mut self.enemies {
             enemy.flash_timer = (enemy.flash_timer - dt).max(0.0);
         }
-        for projectile in &mut self.projectiles {
-            projectile.elapsed += dt;
-        }
-        self.projectiles.retain(|projectile| !projectile.finished());
+        self.update_attack_effects(dt);
 
         match self.phase {
             Phase::Setup => self.handle_setup_input(),
@@ -418,7 +433,7 @@ impl Game {
         {
             let rect = self
                 .camera
-                .placement_tile_rect(self.heroes[index].placement, &self.grid);
+                .tile_rect(self.heroes[index].placement, &self.grid);
             draw_rectangle_lines(
                 rect.x - 2.0,
                 rect.y - 2.0,
@@ -436,6 +451,8 @@ impl Game {
             self.phase != Phase::Setup,
         );
         self.camera.draw_projectiles(&self.projectiles, &self.grid);
+        self.camera
+            .draw_melee_strikes(&self.melee_strikes, &self.grid);
         ui::draw_hud(self);
     }
 }
@@ -464,15 +481,40 @@ mod tests {
     }
 
     #[test]
+    fn player_can_place_only_on_empty_bottom_half_tiles() {
+        let mut game = Game::new();
+        let bottom_tile = Pos::new(2, 6);
+
+        assert!(game.can_place_player_at(bottom_tile));
+        assert!(!game.can_place_player_at(Pos::new(2, 5)));
+        assert!(!game.can_place_player_at(Pos::new(14, 6)));
+
+        game.heroes.push(Entity::aislinn(bottom_tile));
+        assert!(!game.can_place_player_at(bottom_tile));
+    }
+
+    #[test]
+    fn default_enemies_start_in_the_upper_half() {
+        let game = Game::new();
+
+        assert!(
+            game.enemies
+                .iter()
+                .all(|enemy| enemy.placement.y < game.grid.height / 2)
+        );
+    }
+
+    #[test]
     fn starting_combat_copies_selected_placement_centers() {
         let mut game = Game::new();
-        game.heroes = vec![Entity::aislinn(Pos::new(2, 3))];
-        game.enemies = vec![Entity::enemy(Pos::new(10, 6))];
+        game.heroes = vec![Entity::aislinn(Pos::new(2, 8))];
+        game.enemies = vec![Entity::enemy(Pos::new(10, 2))];
         game.heroes[0].combat_pos = ArenaPos { x: 90.0, y: 90.0 };
         game.begin_combat();
 
-        assert_eq!(game.heroes[0].combat_pos, Pos::new(2, 3).center());
-        assert_eq!(game.enemies[0].combat_pos, Pos::new(10, 6).center());
+        assert_eq!(game.heroes[0].combat_pos, Pos::new(2, 8).center());
+        assert_eq!(game.enemies[0].combat_pos, Pos::new(10, 2).center());
+        assert!(game.heroes[0].combat_pos.y > game.enemies[0].combat_pos.y);
         assert_eq!(game.phase, Phase::Combat);
     }
 
@@ -584,7 +626,44 @@ mod tests {
         assert_eq!(game.projectiles.len(), 1);
         assert_eq!(game.projectiles[0].from, from);
         assert_eq!(game.projectiles[0].to, to);
+        assert!(game.melee_strikes.is_empty());
         assert!(game.heroes[0].movement_path.is_empty());
+    }
+
+    #[test]
+    fn finella_melee_hit_damages_target_without_projectile() {
+        let mut game = Game::new();
+        game.heroes = vec![Entity::finella(Pos::new(1, 1))];
+        game.enemies = vec![Entity::enemy(Pos::new(2, 1))];
+        let from = ArenaPos { x: 1.7, y: 1.45 };
+        let to = ArenaPos { x: 2.4, y: 1.55 };
+        game.heroes[0].combat_pos = from;
+        game.enemies[0].combat_pos = to;
+
+        game.act(0);
+
+        assert_eq!(game.enemies[0].hp, 5);
+        assert!(game.projectiles.is_empty());
+        assert_eq!(game.melee_strikes.len(), 1);
+        assert_eq!(game.melee_strikes[0].from, from);
+        assert_eq!(game.melee_strikes[0].to, to);
+    }
+
+    #[test]
+    fn melee_strike_expires_after_its_duration() {
+        let mut game = Game::new();
+        game.melee_strikes.push(MeleeStrike::new(
+            ArenaPos { x: 1.5, y: 1.5 },
+            ArenaPos { x: 2.5, y: 1.5 },
+            WHITE,
+        ));
+        let duration = game.melee_strikes[0].duration;
+
+        game.update_attack_effects(duration - 0.01);
+        assert_eq!(game.melee_strikes.len(), 1);
+
+        game.update_attack_effects(0.01);
+        assert!(game.melee_strikes.is_empty());
     }
 
     #[test]
@@ -628,9 +707,19 @@ mod tests {
     fn default_automatic_battle_with_melee_and_ranged_reaches_a_result() {
         let mut game = Game::new();
         game.heroes = std::mem::take(&mut game.bench);
-        game.heroes[0].placement = Pos::new(2, 4);
-        game.heroes[1].placement = Pos::new(3, 7);
+        game.heroes[0].placement = Pos::new(2, 8);
+        game.heroes[1].placement = Pos::new(3, 9);
         game.begin_combat();
+        assert!(
+            game.heroes
+                .iter()
+                .all(|hero| game.grid.is_player_side(hero.placement))
+        );
+        assert!(
+            game.enemies
+                .iter()
+                .all(|enemy| enemy.placement.y < game.grid.height / 2)
+        );
         let actor_count = game.heroes.len() + game.enemies.len();
         for _ in 0..512 {
             for actor_index in 0..actor_count {
