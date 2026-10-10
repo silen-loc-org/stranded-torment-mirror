@@ -1,363 +1,656 @@
 use macroquad::prelude::*;
 
-use crate::entities::{AttackKind, Entity};
-use crate::grid::{Grid, Pos};
+use crate::entities::Entity;
+use crate::grid::{ArenaPos, Grid, Pos};
+use crate::pathfinding::{ArenaBounds, Obstacle, find_path_to_range};
 use crate::render::{Camera, Projectile};
-use crate::turns::{TurnMachine, TurnState};
+use std::collections::VecDeque;
 
 mod ui;
 
+const COMBAT_MOVE_SPEED: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Setup,
+    Combat,
+    Shop,
+    Victory,
+    Defeat,
+}
+
+impl Phase {
+    fn shows_placement_grid(self) -> bool {
+        self == Self::Setup
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitSelection {
+    Bench(usize),
+    Field(usize),
+}
+
 pub(crate) struct Game {
     grid: Grid,
-    player: Entity,
+    obstacles: Vec<Obstacle>,
+    heroes: Vec<Entity>,
+    bench: Vec<Entity>,
     enemies: Vec<Entity>,
-    turns: TurnMachine,
     camera: Camera,
-    aiming: bool,
-    moving: bool,
-    dash_icon: Texture2D,
-    spell_icon: Texture2D,
+    phase: Phase,
+    shop_return: Phase,
+    selected_unit: Option<UnitSelection>,
+    next_actor: usize,
+    action_timer: f32,
     projectiles: Vec<Projectile>,
-    state_timer: f32,
-    resume_after_resolve: TurnState,
-    over: bool,
     message: String,
     message_timer: f32,
 }
 
 impl Game {
-    pub(crate) fn new(dash_icon: Texture2D, spell_icon: Texture2D) -> Self {
-        Self {
-            grid: Grid::demo(),
-            player: Entity::player(Pos::new(2, 2)),
-            enemies: vec![
-                Entity::melee_enemy(Pos::new(10, 8)),
-                Entity::ranged_enemy(Pos::new(11, 3)),
-            ],
-            turns: TurnMachine::new(),
+    pub(crate) fn new() -> Self {
+        let mut game = Self {
+            grid: Grid::arena(),
+            obstacles: vec![Obstacle::new(
+                ArenaPos { x: 6.0, y: 4.0 },
+                ArenaPos { x: 7.0, y: 8.0 },
+            )],
+            heroes: Vec::new(),
+            bench: Vec::new(),
+            enemies: Vec::new(),
             camera: Camera::new(),
-            aiming: false,
-            moving: false,
-            dash_icon,
-            spell_icon,
+            phase: Phase::Setup,
+            shop_return: Phase::Setup,
+            selected_unit: None,
+            next_actor: 0,
+            action_timer: 0.0,
             projectiles: Vec::new(),
-            state_timer: 0.0,
-            resume_after_resolve: TurnState::EnemyTurn,
-            over: false,
-            message: "Aislinn is ready. Find a clear shot.".to_owned(),
-            message_timer: 3.0,
-        }
+            message: String::new(),
+            message_timer: 0.0,
+        };
+        game.reset_scenario();
+        game
     }
 
-    fn occupied(&self, pos: Pos) -> bool {
-        (self.player.hp > 0 && self.player.pos == pos)
-            || self.enemies.iter().any(|e| e.hp > 0 && e.pos == pos)
+    fn reset_scenario(&mut self) {
+        self.heroes.clear();
+        self.bench = vec![
+            Entity::aislinn(Pos::new(0, 0)),
+            Entity::finella(Pos::new(0, 0)),
+        ];
+        self.enemies = vec![
+            Entity::enemy(Pos::new(10, 4)),
+            Entity::enemy(Pos::new(10, 7)),
+        ];
+        self.phase = Phase::Setup;
+        self.selected_unit = None;
+        self.next_actor = 0;
+        self.action_timer = 0.0;
+        self.projectiles.clear();
+        self.show_message("Arrange your units, then start the battle.");
     }
 
     fn show_message(&mut self, text: impl Into<String>) {
         self.message = text.into();
-        self.message_timer = 2.0;
+        self.message_timer = 2.4;
     }
 
-    fn player_action_finished(&mut self) {
-        self.aiming = false;
-        self.moving = false;
-        self.turns.start_enemy_turn(self.enemies.len());
-        self.state_timer = 0.0;
-    }
-
-    fn begin_resolving(&mut self, projectile: Projectile, resume: TurnState) {
-        self.projectiles.push(projectile);
-        self.resume_after_resolve = resume;
-        self.turns.set_state(TurnState::Resolving);
-    }
-
-    fn try_player_shot(&mut self, target: Pos) {
-        let Some(index) = self
-            .enemies
+    fn occupied(&self, pos: Pos) -> bool {
+        self.heroes
             .iter()
-            .position(|e| e.hp > 0 && e.pos == target)
-        else {
-            return;
-        };
-        if !self.player.attack.ready() {
-            self.show_message("Aislinn's spell is still recharging.");
-            return;
-        }
-        if !self
-            .player
-            .attack
-            .can_hit(self.player.pos, target, &self.grid)
-        {
-            self.show_message("That target is out of range or behind a wall.");
-            return;
-        }
-
-        let damage = self.player.attack.damage;
-        self.enemies[index].take_damage(damage);
-        self.player.attack.cooldown_left = self.player.attack.cooldown;
-        self.show_message(format!("Aislinn hits for {damage} damage."));
-        let projectile = Projectile::new(
-            self.player.pos,
-            target,
-            Color::from_rgba(130, 255, 150, 255),
-        );
-        self.player_action_finished();
-        self.begin_resolving(projectile, TurnState::EnemyTurn);
+            .any(|unit| unit.hp > 0 && unit.placement == pos)
+            || self
+                .enemies
+                .iter()
+                .any(|unit| unit.hp > 0 && unit.placement == pos)
     }
 
-    fn movement_targets(&self) -> Vec<Pos> {
-        self.grid
-            .reachable_within(self.player.pos, 3, |pos| self.occupied(pos))
-    }
-
-    fn movement_path(&self) -> Vec<Pos> {
-        let mouse = mouse_position();
-        self.camera
-            .screen_to_grid(vec2(mouse.0, mouse.1), &self.grid)
-            .and_then(|target| {
-                self.grid
-                    .path_within(self.player.pos, target, 3, |pos| self.occupied(pos))
-            })
-            .unwrap_or_default()
-    }
-
-    fn try_player_dash(&mut self, target: Pos) {
-        let path = self
-            .grid
-            .path_within(self.player.pos, target, 3, |pos| self.occupied(pos));
-        if let Some(destination) = path.and_then(|path| path.last().copied()) {
-            self.player.pos = destination;
-            self.show_message("Aislinn dashes.");
-            self.player_action_finished();
-        } else {
-            self.show_message("Choose a highlighted tile within Dash range.");
+    fn begin_combat(&mut self) {
+        for unit in self.heroes.iter_mut().chain(&mut self.enemies) {
+            unit.combat_pos = unit.placement.center();
+            unit.movement_path.clear();
         }
+        self.phase = Phase::Combat;
+        self.selected_unit = None;
+        self.next_actor = 0;
     }
 
-    fn handle_player_input(&mut self) {
-        if self.over || self.player.hp <= 0 {
-            self.over = true;
-            return;
-        }
-
-        let clicked = is_mouse_button_pressed(MouseButton::Left);
-        if clicked {
+    fn handle_setup_input(&mut self) {
+        if is_mouse_button_pressed(MouseButton::Left) {
             let mouse = mouse_position();
             let point = vec2(mouse.0, mouse.1);
-            let [dash_button, spell_button, end_button] = ui::skill_button_rects();
-            if dash_button.contains(point) {
-                self.moving = !self.moving;
-                self.aiming = false;
-                return;
-            }
-            if spell_button.contains(point) {
-                self.aiming = !self.aiming;
-                self.moving = false;
-                return;
-            }
-            if end_button.contains(point) {
-                self.player_action_finished();
-                self.show_message("Aislinn waits.");
-                return;
-            }
-        }
-
-        // Keyboard controls remain as optional shortcuts; movement itself is mouse-only.
-        if is_key_pressed(KeyCode::R) {
-            self.aiming = !self.aiming;
-            self.moving = false;
-        }
-        if is_key_pressed(KeyCode::Space) {
-            self.player_action_finished();
-            self.show_message("Aislinn waits.");
-            return;
-        }
-
-        if clicked {
-            let mouse = mouse_position();
-            if let Some(target) = self
-                .camera
-                .screen_to_grid(vec2(mouse.0, mouse.1), &self.grid)
-            {
-                if !self.aiming && target == self.player.pos {
-                    self.moving = true;
-                    self.show_message("Dash selected — choose a highlighted destination.");
+            let [start, shop] = ui::setup_button_rects();
+            if start.contains(point) {
+                if self.heroes.is_empty() {
+                    self.show_message("Choose at least one unit from the bench first.");
                     return;
                 }
-                if self.aiming {
-                    self.try_player_shot(target);
-                } else if self.moving {
-                    self.try_player_dash(target);
+                self.begin_combat();
+                self.action_timer = 0.55;
+                self.show_message("Battle started — your units fight automatically.");
+                return;
+            }
+            if shop.contains(point) {
+                self.shop_return = Phase::Setup;
+                self.phase = Phase::Shop;
+                return;
+            }
+            if let Some(index) = ui::bench_slot_rects(self.bench.len())
+                .iter()
+                .position(|rect| rect.contains(point))
+            {
+                self.selected_unit = Some(UnitSelection::Bench(index));
+                self.show_message(format!(
+                    "{} selected — place her on your side.",
+                    self.bench[index].name
+                ));
+                return;
+            }
+            if let Some(pos) = self.camera.screen_to_grid(point, &self.grid) {
+                if let Some(index) = self.heroes.iter().position(|hero| hero.placement == pos) {
+                    self.selected_unit = Some(UnitSelection::Field(index));
+                    self.show_message(format!(
+                        "{} selected — place on your side.",
+                        self.heroes[index].name
+                    ));
+                    return;
+                }
+                if let Some(selection) = self.selected_unit {
+                    if pos.x < 6 && self.grid.is_floor(pos) && !self.occupied(pos) {
+                        match selection {
+                            UnitSelection::Bench(index) => {
+                                let mut unit = self.bench.remove(index);
+                                unit.placement = pos;
+                                self.heroes.push(unit);
+                            }
+                            UnitSelection::Field(index) => self.heroes[index].placement = pos,
+                        }
+                        self.selected_unit = None;
+                    } else {
+                        self.show_message("Choose an empty tile on your side of the arena.");
+                    }
                 }
             }
         }
     }
 
-    fn update_enemy_turn(&mut self, dt: f32) {
-        self.state_timer -= dt;
-        if self.state_timer > 0.0 {
-            return;
+    fn closest_target(from: ArenaPos, targets: &[Entity]) -> Option<usize> {
+        targets
+            .iter()
+            .enumerate()
+            .filter(|(_, target)| target.hp > 0)
+            .min_by(|(_, first), (_, second)| {
+                from.distance(first.combat_pos)
+                    .total_cmp(&from.distance(second.combat_pos))
+            })
+            .map(|(index, _)| index)
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn arena_bounds(&self) -> ArenaBounds {
+        ArenaBounds {
+            min: ArenaPos { x: 0.5, y: 0.5 },
+            max: ArenaPos {
+                x: self.grid.width as f32 - 0.5,
+                y: self.grid.height as f32 - 0.5,
+            },
         }
-        let Some(enemy_index) = self.turns.current_enemy(self.enemies.len()) else {
-            self.turns.set_state(TurnState::RoundEnd);
-            self.state_timer = 0.0;
+    }
+
+    fn advance_movement(&mut self, dt: f32) {
+        let max_distance = COMBAT_MOVE_SPEED * dt;
+        for unit in self.heroes.iter_mut().chain(&mut self.enemies) {
+            if unit.hp <= 0 {
+                unit.movement_path.clear();
+                continue;
+            }
+
+            if let Some(waypoint) = unit.movement_path.front().copied() {
+                unit.combat_pos = unit.combat_pos.move_toward(waypoint, max_distance);
+                if unit.combat_pos == waypoint {
+                    unit.movement_path.pop_front();
+                }
+            }
+        }
+    }
+
+    fn battle_result(&self) -> Option<Phase> {
+        battle_result(&self.heroes, &self.enemies)
+    }
+
+    fn act(&mut self, actor_index: usize) {
+        let hero_count = self.heroes.len();
+        let (actor_pos, actor_is_hero, actor_role) = if actor_index < hero_count {
+            let actor = &self.heroes[actor_index];
+            (actor.combat_pos, true, actor.role)
+        } else {
+            let actor = &self.enemies[actor_index - hero_count];
+            (actor.combat_pos, false, actor.role)
+        };
+
+        let target_index = if actor_is_hero {
+            Self::closest_target(actor_pos, &self.enemies)
+        } else {
+            Self::closest_target(actor_pos, &self.heroes)
+        };
+        let Some(target_index) = target_index else {
             return;
         };
-        if self.player.hp <= 0 {
-            self.over = true;
-            return;
-        }
-        if self.enemies[enemy_index].hp <= 0 {
-            let phase_done = self.turns.enemy_action_done(self.enemies.len());
-            self.state_timer = 0.1;
-            if phase_done {
-                self.state_timer = 0.45;
-            }
-            return;
-        }
 
-        let mut shot = None;
-        let enemy_pos = self.enemies[enemy_index].pos;
-        match self.enemies[enemy_index].attack.kind {
-            AttackKind::Melee => {
-                if self.enemies[enemy_index]
-                    .attack
-                    .can_hit(enemy_pos, self.player.pos, &self.grid)
-                    && self.enemies[enemy_index].attack.ready()
-                {
-                    let damage = self.enemies[enemy_index].attack.damage;
-                    self.player.take_damage(damage);
-                    self.enemies[enemy_index].attack.cooldown_left =
-                        self.enemies[enemy_index].attack.cooldown;
-                    self.show_message(format!("Aislinn takes {damage} melee damage."));
-                } else {
-                    let next_step = self.grid.next_step_toward(enemy_pos, self.player.pos, |p| {
-                        p != self.player.pos && self.occupied(p)
-                    });
-                    if let Some(next) = next_step {
-                        self.enemies[enemy_index].pos = next;
-                    }
-                }
-            }
-            AttackKind::Ranged => {
-                let can_see = self.enemies[enemy_index].attack.can_hit(
-                    enemy_pos,
-                    self.player.pos,
-                    &self.grid,
-                );
-                if can_see && self.enemies[enemy_index].attack.ready() {
-                    if self.enemies[enemy_index].telegraphing {
-                        let damage = self.enemies[enemy_index].attack.damage;
-                        self.player.take_damage(damage);
-                        self.enemies[enemy_index].attack.cooldown_left =
-                            self.enemies[enemy_index].attack.cooldown;
-                        self.enemies[enemy_index].telegraphing = false;
-                        self.show_message(format!("Aislinn takes {damage} ranged damage."));
-                        shot = Some(Projectile::new(
-                            enemy_pos,
-                            self.player.pos,
-                            Color::from_rgba(255, 105, 105, 255),
-                        ));
-                    } else {
-                        self.enemies[enemy_index].telegraphing = true;
-                        self.show_message("A ranged enemy is taking aim — move behind cover!");
-                    }
-                } else {
-                    self.enemies[enemy_index].telegraphing = false;
-                    if !can_see
-                        && let Some(next) =
-                            self.grid.next_step_toward(enemy_pos, self.player.pos, |p| {
-                                p != self.player.pos && self.occupied(p)
-                            })
-                    {
-                        self.enemies[enemy_index].pos = next;
-                    }
-                }
-            }
-        }
+        let (target_pos, can_attack, attack_ready, damage, actor_name, attack_range) =
+            if actor_is_hero {
+                let actor = &self.heroes[actor_index];
+                let target = &self.enemies[target_index];
+                (
+                    target.combat_pos,
+                    actor.attack.can_hit(actor.combat_pos, target.combat_pos),
+                    actor.attack.ready(),
+                    actor.attack.damage,
+                    actor.name,
+                    actor.attack.range_distance(),
+                )
+            } else {
+                let actor = &self.enemies[actor_index - hero_count];
+                let target = &self.heroes[target_index];
+                (
+                    target.combat_pos,
+                    actor.attack.can_hit(actor.combat_pos, target.combat_pos),
+                    actor.attack.ready(),
+                    actor.attack.damage,
+                    actor.name,
+                    actor.attack.range_distance(),
+                )
+            };
 
-        let phase_done = self.turns.enemy_action_done(self.enemies.len());
-        self.state_timer = 0.28;
-        if let Some(projectile) = shot {
-            self.begin_resolving(
-                projectile,
-                if phase_done {
-                    TurnState::RoundEnd
+        if can_attack && attack_ready {
+            if actor_is_hero {
+                self.heroes[actor_index].movement_path.clear();
+            } else {
+                self.enemies[actor_index - hero_count].movement_path.clear();
+            }
+            if actor_is_hero {
+                self.enemies[target_index].take_damage(damage);
+                self.heroes[actor_index].attack.cooldown_left =
+                    self.heroes[actor_index].attack.cooldown;
+                self.show_message(format!("{actor_name} hits for {damage} damage."));
+            } else {
+                self.heroes[target_index].take_damage(damage);
+                let enemy_index = actor_index - hero_count;
+                self.enemies[enemy_index].attack.cooldown_left =
+                    self.enemies[enemy_index].attack.cooldown;
+                self.show_message(format!("{actor_name} hits for {damage} damage."));
+            }
+            self.projectiles.push(Projectile::new(
+                actor_pos,
+                target_pos,
+                if actor_is_hero {
+                    Color::from_rgba(144, 255, 169, 255)
                 } else {
-                    TurnState::EnemyTurn
+                    Color::from_rgba(255, 120, 118, 255)
                 },
-            );
-        } else if phase_done {
-            self.turns.set_state(TurnState::RoundEnd);
-            self.state_timer = 0.45;
+            ));
+        } else if !can_attack {
+            let path = find_path_to_range(
+                actor_pos,
+                target_pos,
+                actor_role,
+                attack_range,
+                self.arena_bounds(),
+                &self.obstacles,
+            )
+            .unwrap_or_default();
+            if actor_is_hero {
+                self.heroes[actor_index].movement_path = VecDeque::from(path);
+            } else {
+                self.enemies[actor_index - hero_count].movement_path = VecDeque::from(path);
+            }
+        } else if actor_is_hero {
+            self.heroes[actor_index].movement_path.clear();
+            self.heroes[actor_index].attack.tick_cooldown();
+        } else {
+            self.enemies[actor_index - hero_count].movement_path.clear();
+            self.enemies[actor_index - hero_count]
+                .attack
+                .tick_cooldown();
+        }
+    }
+
+    fn update_combat(&mut self, dt: f32) {
+        self.advance_movement(dt);
+        self.action_timer -= dt;
+        if self.action_timer > 0.0 {
+            return;
+        }
+        if let Some(result) = self.battle_result() {
+            self.phase = result;
+            self.show_message(match result {
+                Phase::Victory => "Victory! The enemy team is defeated.",
+                Phase::Defeat => "Defeat — your team has fallen.",
+                _ => unreachable!(),
+            });
+            return;
+        }
+
+        let actor_count = self.heroes.len() + self.enemies.len();
+        for _ in 0..actor_count {
+            let actor_index = self.next_actor;
+            self.next_actor = (self.next_actor + 1) % actor_count;
+            let is_alive = if actor_index < self.heroes.len() {
+                self.heroes[actor_index].hp > 0
+            } else {
+                self.enemies[actor_index - self.heroes.len()].hp > 0
+            };
+            if is_alive {
+                self.act(actor_index);
+                break;
+            }
+        }
+        self.action_timer = 0.35;
+        if let Some(result) = self.battle_result() {
+            self.phase = result;
+            self.show_message(match result {
+                Phase::Victory => "Victory! The enemy team is defeated.",
+                Phase::Defeat => "Defeat — your team has fallen.",
+                _ => unreachable!(),
+            });
         }
     }
 
     pub(crate) fn update(&mut self, dt: f32) {
         self.camera.update();
-        self.player.flash_timer = (self.player.flash_timer - dt).max(0.0);
+        self.message_timer = (self.message_timer - dt).max(0.0);
+        for hero in &mut self.heroes {
+            hero.flash_timer = (hero.flash_timer - dt).max(0.0);
+        }
         for enemy in &mut self.enemies {
             enemy.flash_timer = (enemy.flash_timer - dt).max(0.0);
         }
-        self.message_timer = (self.message_timer - dt).max(0.0);
         for projectile in &mut self.projectiles {
             projectile.elapsed += dt;
         }
-        self.projectiles.retain(|p| !p.finished());
+        self.projectiles.retain(|projectile| !projectile.finished());
 
-        match self.turns.state {
-            TurnState::PlayerInput => self.handle_player_input(),
-            TurnState::Resolving => {
-                if self.projectiles.is_empty() {
-                    self.turns.set_state(self.resume_after_resolve);
-                    if self.resume_after_resolve == TurnState::RoundEnd {
-                        self.state_timer = 0.45;
+        match self.phase {
+            Phase::Setup => self.handle_setup_input(),
+            Phase::Combat => self.update_combat(dt),
+            Phase::Shop => {
+                if is_key_pressed(KeyCode::Escape)
+                    || (is_mouse_button_pressed(MouseButton::Left)
+                        && ui::shop_back_button()
+                            .contains(vec2(mouse_position().0, mouse_position().1)))
+                {
+                    self.phase = self.shop_return;
+                }
+            }
+            Phase::Victory | Phase::Defeat => {
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    let mouse = mouse_position();
+                    let point = vec2(mouse.0, mouse.1);
+                    let [shop, next] = ui::result_button_rects();
+                    if shop.contains(point) {
+                        self.shop_return = self.phase;
+                        self.phase = Phase::Shop;
+                        return;
+                    }
+                    if next.contains(point) {
+                        self.reset_scenario();
                     }
                 }
             }
-            TurnState::EnemyTurn => self.update_enemy_turn(dt),
-            TurnState::RoundEnd => {
-                self.state_timer -= dt;
-                if self.state_timer <= 0.0 {
-                    self.player.attack.tick_cooldown();
-                    self.player.heal(1);
-                    for enemy in &mut self.enemies {
-                        enemy.attack.tick_cooldown();
-                    }
-                    self.turns.finish_round();
-                    self.show_message(format!(
-                        "Round {} — Aislinn recovers 1 HP.",
-                        self.turns.round
-                    ));
-                }
-            }
-        }
-        if self.player.hp <= 0 {
-            self.over = true;
         }
     }
 
     pub(crate) fn draw(&self) {
-        clear_background(Color::from_rgba(18, 24, 31, 255));
-        let movement_targets = self.moving.then(|| self.movement_targets());
-        let movement_path = if self.moving {
-            self.movement_path()
+        clear_background(Color::from_rgba(19, 23, 30, 255));
+        if self.phase == Phase::Shop {
+            ui::draw_shop_screen();
+            return;
+        }
+        if self.phase.shows_placement_grid() {
+            self.camera.draw_grid(&self.grid);
         } else {
-            Vec::new()
-        };
-        self.camera.draw_grid(
+            self.camera.draw_arena(&self.grid);
+            self.camera.draw_obstacles(&self.obstacles, &self.grid);
+        }
+        if self.phase == Phase::Setup
+            && let Some(UnitSelection::Field(index)) = self.selected_unit
+        {
+            let rect = self
+                .camera
+                .placement_tile_rect(self.heroes[index].placement, &self.grid);
+            draw_rectangle_lines(
+                rect.x - 2.0,
+                rect.y - 2.0,
+                rect.w + 4.0,
+                rect.h + 4.0,
+                3.0,
+                Color::from_rgba(255, 232, 157, 255),
+            );
+        }
+        // Both heroes share the existing procedural character rendering.
+        self.camera.draw_entities(
+            &self.heroes,
+            &self.enemies,
             &self.grid,
-            self.aiming.then_some((&self.player, &self.enemies)),
-            movement_targets.as_deref(),
+            self.phase != Phase::Setup,
         );
-        self.camera
-            .draw_movement_path(self.player.pos, &movement_path, &self.grid);
-        self.camera
-            .draw_telegraphs(&self.enemies, self.player.pos, &self.grid);
-        self.camera
-            .draw_entities(&self.player, &self.enemies, &self.grid);
         self.camera.draw_projectiles(&self.projectiles, &self.grid);
         ui::draw_hud(self);
+    }
+}
+
+fn battle_result(heroes: &[Entity], enemies: &[Entity]) -> Option<Phase> {
+    if heroes.iter().all(|unit| unit.hp <= 0) {
+        Some(Phase::Defeat)
+    } else if enemies.iter().all(|unit| unit.hp <= 0) {
+        Some(Phase::Victory)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_grid_is_visible_only_during_setup() {
+        assert!(Phase::Setup.shows_placement_grid());
+        assert!(!Phase::Combat.shows_placement_grid());
+        assert!(!Phase::Shop.shows_placement_grid());
+        assert!(!Phase::Victory.shows_placement_grid());
+        assert!(!Phase::Defeat.shows_placement_grid());
+    }
+
+    #[test]
+    fn starting_combat_copies_selected_placement_centers() {
+        let mut game = Game::new();
+        game.heroes = vec![Entity::aislinn(Pos::new(2, 3))];
+        game.enemies = vec![Entity::enemy(Pos::new(10, 6))];
+        game.heroes[0].combat_pos = ArenaPos { x: 90.0, y: 90.0 };
+        game.begin_combat();
+
+        assert_eq!(game.heroes[0].combat_pos, Pos::new(2, 3).center());
+        assert_eq!(game.enemies[0].combat_pos, Pos::new(10, 6).center());
+        assert_eq!(game.phase, Phase::Combat);
+    }
+
+    #[test]
+    fn combat_movement_advances_between_tile_centers_over_time() {
+        let mut game = Game::new();
+        let mut hero = Entity::aislinn(Pos::new(1, 1));
+        hero.combat_pos = ArenaPos { x: 1.5, y: 1.5 };
+        hero.movement_path.push_back(ArenaPos { x: 5.5, y: 1.5 });
+        game.heroes.push(hero);
+
+        game.advance_movement(0.1);
+
+        let position = game.heroes[0].combat_pos;
+        assert!(position.x > 1.5 && position.x < 2.5);
+        assert_eq!(position.y, 1.5);
+    }
+
+    #[test]
+    fn finella_uses_world_space_pathfinding_around_the_test_obstacle() {
+        let mut game = Game::new();
+        game.heroes = vec![Entity::finella(Pos::new(3, 7))];
+        game.enemies = vec![Entity::enemy(Pos::new(10, 6))];
+        game.heroes[0].combat_pos = Pos::new(3, 7).center();
+        game.enemies[0].combat_pos = Pos::new(10, 6).center();
+
+        game.act(0);
+
+        assert!(game.heroes[0].movement_path.len() >= 3);
+        assert!(
+            game.heroes[0]
+                .movement_path
+                .iter()
+                .any(|point| point.y <= 3.75 || point.y >= 8.25)
+        );
+        assert!(
+            game.heroes[0]
+                .movement_path
+                .back()
+                .unwrap()
+                .distance(game.enemies[0].combat_pos)
+                <= 1.0
+        );
+    }
+
+    #[test]
+    fn unreachable_target_does_not_move_fighter_through_blocker() {
+        let mut game = Game::new();
+        game.heroes = vec![Entity::aislinn(Pos::new(2, 5))];
+        game.enemies = vec![Entity::enemy(Pos::new(10, 5))];
+        game.heroes[0].combat_pos = Pos::new(2, 5).center();
+        game.enemies[0].combat_pos = Pos::new(10, 5).center();
+        game.obstacles = vec![Obstacle::new(
+            ArenaPos { x: 6.0, y: 0.0 },
+            ArenaPos { x: 7.0, y: 12.0 },
+        )];
+        let start = game.heroes[0].combat_pos;
+
+        game.act(0);
+        game.advance_movement(1.0);
+
+        assert!(game.heroes[0].movement_path.is_empty());
+        assert_eq!(game.heroes[0].combat_pos, start);
+        assert!(game.projectiles.is_empty());
+    }
+
+    #[test]
+    fn dead_target_is_replaced_by_a_living_target_on_next_action() {
+        let mut game = Game::new();
+        game.heroes = vec![Entity::finella(Pos::new(2, 5))];
+        game.enemies = vec![
+            Entity::enemy(Pos::new(8, 5)),
+            Entity::enemy(Pos::new(10, 8)),
+        ];
+        game.heroes[0].combat_pos = Pos::new(2, 5).center();
+        game.enemies[0].combat_pos = Pos::new(8, 5).center();
+        game.enemies[0].hp = 0;
+        game.enemies[1].combat_pos = Pos::new(10, 8).center();
+        game.heroes[0]
+            .movement_path
+            .push_back(ArenaPos { x: 8.5, y: 5.5 });
+
+        game.act(0);
+
+        let next_target = game.enemies[1].combat_pos;
+        let planned_position = *game.heroes[0]
+            .movement_path
+            .back()
+            .expect("a route to the living target should be planned");
+        assert!(planned_position.distance(next_target) <= 1.0);
+        assert!(planned_position.distance(game.enemies[0].combat_pos) > 1.0);
+    }
+
+    #[test]
+    fn projectile_uses_continuous_combat_positions() {
+        let mut game = Game::new();
+        game.heroes = vec![Entity::aislinn(Pos::new(1, 1))];
+        game.enemies = vec![Entity::enemy(Pos::new(3, 1))];
+        let from = ArenaPos { x: 1.8, y: 1.35 };
+        let to = ArenaPos { x: 3.2, y: 1.65 };
+        game.heroes[0].combat_pos = from;
+        game.enemies[0].combat_pos = to;
+        game.heroes[0]
+            .movement_path
+            .push_back(ArenaPos { x: 5.5, y: 5.5 });
+
+        game.act(0);
+
+        assert_eq!(game.projectiles.len(), 1);
+        assert_eq!(game.projectiles[0].from, from);
+        assert_eq!(game.projectiles[0].to, to);
+        assert!(game.heroes[0].movement_path.is_empty());
+    }
+
+    #[test]
+    fn fight_continues_while_each_side_has_a_living_unit() {
+        let heroes = [
+            Entity::aislinn(Pos::new(1, 1)),
+            Entity::finella(Pos::new(2, 1)),
+        ];
+        let enemies = [
+            Entity::enemy(Pos::new(10, 1)),
+            Entity::enemy(Pos::new(11, 1)),
+        ];
+        assert_eq!(battle_result(&heroes, &enemies), None);
+    }
+
+    #[test]
+    fn losing_the_last_hero_ends_the_fight_as_a_defeat() {
+        let mut heroes = [
+            Entity::aislinn(Pos::new(1, 1)),
+            Entity::finella(Pos::new(2, 1)),
+        ];
+        heroes[0].hp = 0;
+        heroes[1].hp = 0;
+        let enemies = [Entity::enemy(Pos::new(10, 1))];
+        assert_eq!(battle_result(&heroes, &enemies), Some(Phase::Defeat));
+    }
+
+    #[test]
+    fn defeating_the_last_enemy_ends_the_fight_as_a_victory() {
+        let heroes = [Entity::aislinn(Pos::new(1, 1))];
+        let mut enemies = [
+            Entity::enemy(Pos::new(10, 1)),
+            Entity::enemy(Pos::new(11, 1)),
+        ];
+        enemies[0].hp = 0;
+        enemies[1].hp = 0;
+        assert_eq!(battle_result(&heroes, &enemies), Some(Phase::Victory));
+    }
+
+    #[test]
+    fn default_automatic_battle_with_melee_and_ranged_reaches_a_result() {
+        let mut game = Game::new();
+        game.heroes = std::mem::take(&mut game.bench);
+        game.heroes[0].placement = Pos::new(2, 4);
+        game.heroes[1].placement = Pos::new(3, 7);
+        game.begin_combat();
+        let actor_count = game.heroes.len() + game.enemies.len();
+        for _ in 0..512 {
+            for actor_index in 0..actor_count {
+                if game.battle_result().is_some() {
+                    break;
+                }
+                let actor_alive = if actor_index < game.heroes.len() {
+                    game.heroes[actor_index].hp > 0
+                } else {
+                    game.enemies[actor_index - game.heroes.len()].hp > 0
+                };
+                if actor_alive {
+                    game.act(actor_index);
+                }
+                game.advance_movement(0.35);
+            }
+            if game.battle_result().is_some() {
+                break;
+            }
+        }
+        assert_eq!(game.battle_result(), Some(Phase::Victory));
     }
 }

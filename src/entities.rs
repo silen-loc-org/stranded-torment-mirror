@@ -1,7 +1,8 @@
-use crate::grid::{Grid, Pos};
+use crate::grid::{ArenaPos, Pos};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttackKind {
+pub enum CombatRole {
     Melee,
     Ranged,
 }
@@ -12,17 +13,15 @@ pub struct Attack {
     pub damage: i32,
     pub cooldown: u8,
     pub cooldown_left: u8,
-    pub kind: AttackKind,
 }
 
 impl Attack {
-    pub const fn new(range: usize, damage: i32, cooldown: u8, kind: AttackKind) -> Self {
+    pub const fn new(range: usize, damage: i32, cooldown: u8) -> Self {
         Self {
             range,
             damage,
             cooldown,
             cooldown_left: 0,
-            kind,
         }
     }
 
@@ -30,8 +29,14 @@ impl Attack {
         self.cooldown_left == 0
     }
 
-    pub fn can_hit(&self, from: Pos, to: Pos, grid: &Grid) -> bool {
-        from.chebyshev(to) <= self.range && grid.has_los(from, to)
+    #[allow(clippy::cast_precision_loss)]
+    pub fn range_distance(&self) -> f32 {
+        self.range as f32
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    pub fn can_hit(&self, from: ArenaPos, to: ArenaPos) -> bool {
+        from.distance(to) <= self.range_distance()
     }
 
     pub fn tick_cooldown(&mut self) {
@@ -41,48 +46,68 @@ impl Attack {
 
 #[derive(Clone, Debug)]
 pub struct Entity {
-    pub pos: Pos,
+    pub name: &'static str,
+    pub role: CombatRole,
+    pub placement: Pos,
+    pub combat_pos: ArenaPos,
+    pub movement_path: VecDeque<ArenaPos>,
     pub hp: i32,
     pub max_hp: i32,
     pub is_player: bool,
     pub attack: Attack,
-    pub telegraphing: bool,
     pub flash_timer: f32,
 }
 
 impl Entity {
-    pub fn player(pos: Pos) -> Self {
+    pub fn render_position(&self, combat_positions: bool) -> ArenaPos {
+        if combat_positions {
+            self.combat_pos
+        } else {
+            self.placement.center()
+        }
+    }
+
+    pub fn aislinn(pos: Pos) -> Self {
         Self {
-            pos,
+            name: "AISLINN",
+            role: CombatRole::Ranged,
+            placement: pos,
+            combat_pos: pos.center(),
+            movement_path: VecDeque::new(),
             hp: 12,
             max_hp: 12,
             is_player: true,
-            attack: Attack::new(5, 3, 1, AttackKind::Ranged),
-            telegraphing: false,
+            attack: Attack::new(4, 2, 1),
             flash_timer: 0.0,
         }
     }
 
-    pub fn melee_enemy(pos: Pos) -> Self {
+    pub fn finella(pos: Pos) -> Self {
         Self {
-            pos,
-            hp: 7,
-            max_hp: 7,
-            is_player: false,
-            attack: Attack::new(1, 2, 0, AttackKind::Melee),
-            telegraphing: false,
+            name: "FINELLA",
+            role: CombatRole::Melee,
+            placement: pos,
+            combat_pos: pos.center(),
+            movement_path: VecDeque::new(),
+            hp: 13,
+            max_hp: 13,
+            is_player: true,
+            attack: Attack::new(1, 3, 1),
             flash_timer: 0.0,
         }
     }
 
-    pub fn ranged_enemy(pos: Pos) -> Self {
+    pub fn enemy(pos: Pos) -> Self {
         Self {
-            pos,
-            hp: 6,
-            max_hp: 6,
+            name: "SHADE",
+            role: CombatRole::Melee,
+            placement: pos,
+            combat_pos: pos.center(),
+            movement_path: VecDeque::new(),
+            hp: 8,
+            max_hp: 8,
             is_player: false,
-            attack: Attack::new(5, 2, 1, AttackKind::Ranged),
-            telegraphing: false,
+            attack: Attack::new(1, 2, 1),
             flash_timer: 0.0,
         }
     }
@@ -91,8 +116,35 @@ impl Entity {
         self.hp = (self.hp - amount).max(0);
         self.flash_timer = 0.22;
     }
+}
 
-    pub fn heal(&mut self, amount: i32) {
-        self.hp = (self.hp + amount).min(self.max_hp);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aislinn_is_ranged_and_finella_is_melee() {
+        assert_eq!(Entity::aislinn(Pos::new(0, 0)).role, CombatRole::Ranged);
+        assert_eq!(Entity::finella(Pos::new(0, 0)).role, CombatRole::Melee);
+        assert_eq!(Entity::enemy(Pos::new(0, 0)).role, CombatRole::Melee);
+    }
+
+    #[test]
+    fn attack_range_uses_euclidean_distance() {
+        let attack = Attack::new(4, 1, 1);
+        let start = ArenaPos { x: 0.0, y: 0.0 };
+
+        assert!(attack.can_hit(start, ArenaPos { x: 0.0, y: 4.0 }));
+        assert!(!attack.can_hit(start, ArenaPos { x: 4.0, y: 4.0 }));
+    }
+
+    #[test]
+    fn rendering_uses_tile_centers_in_setup_and_continuous_positions_in_combat() {
+        let mut unit = Entity::aislinn(Pos::new(2, 3));
+        let combat_position = ArenaPos { x: 2.8, y: 3.15 };
+        unit.combat_pos = combat_position;
+
+        assert_eq!(unit.render_position(false), Pos::new(2, 3).center());
+        assert_eq!(unit.render_position(true), combat_position);
     }
 }
