@@ -1,14 +1,6 @@
 [package]
 name = "torment"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 
-[lints.clippy]
-all = "warn"
-pedantic = "warn"
-
 [dependencies]
-macroquad = { version = "0.4.16", features = ["audio", "log", "log-rs"] }
-# SVG rasterization for game_icons/. No font/text/image features needed for these simple SVGs.
-resvg = { version = "0.48.1", default-features = false }
-svg2webp = "0.1.17"
