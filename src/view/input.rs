@@ -1,19 +1,37 @@
 use bevy::prelude::*;
 
-use super::ui::UiRoot;
-use super::{GameResource, InputQueue, ViewState};
-use crate::app::{AppCommand, GameMode};
+use super::ui::{BenchArea, BenchCard, UiRoot};
+use super::{DragSource, DragState, GameResource, InputQueue, ViewState};
+use crate::app::{AppCommand, GameMode, TownDestination};
 use crate::catalog::{AISLINN, FIRST_ENCOUNTER, GODDESSES};
-use crate::domain::{HexSlot, UnitId};
+use crate::domain::{ALLY_FIRST_ROW, ARENA_COLUMNS, ARENA_ROWS, HexSlot, Position, Team};
 use crate::fight::{FightCommand, FightPhase};
 use crate::town::TownCommand;
+use bevy::ecs::system::SystemParam;
 use bevy::window::PrimaryWindow;
+
+#[derive(SystemParam)]
+pub(super) struct PointerTargets<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>,
+    panels: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<UiRoot>>,
+    bench_cards: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static BenchCard,
+        ),
+    >,
+    bench_areas:
+        Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<BenchArea>>,
+}
 
 pub(super) fn keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     game: Res<GameResource>,
     mut queue: ResMut<InputQueue>,
-    mut selection: ResMut<ViewState>,
 ) {
     let snapshot = game.0.snapshot();
     match snapshot.mode {
@@ -31,7 +49,8 @@ pub(super) fn keyboard(
             }
         }
         GameMode::Town => {
-            if keys.just_pressed(KeyCode::KeyD) {
+            let town_square = snapshot.town_destination == TownDestination::Square;
+            if town_square && keys.just_pressed(KeyCode::KeyD) {
                 queue.0.push(AppCommand::Town(TownCommand::EnterDungeon {
                     encounter: snapshot
                         .town
@@ -40,14 +59,19 @@ pub(super) fn keyboard(
                         .map_or(FIRST_ENCOUNTER, |campaign| campaign.highest_unlocked),
                 }));
             }
-            if keys.just_pressed(KeyCode::KeyT) {
+            if town_square && keys.just_pressed(KeyCode::KeyT) {
                 queue.0.push(AppCommand::StartCombatTest);
             }
-            if keys.just_pressed(KeyCode::KeyS) {
-                queue.0.push(AppCommand::OpenShop);
+            if town_square && keys.just_pressed(KeyCode::KeyS) {
+                queue.0.push(AppCommand::OpenMarketplace);
+            }
+            if town_square && keys.just_pressed(KeyCode::KeyI) {
+                queue.0.push(AppCommand::OpenInventory);
             }
             if keys.just_pressed(KeyCode::Escape) {
-                queue.0.push(AppCommand::CloseShop);
+                if snapshot.town_destination != TownDestination::Square {
+                    queue.0.push(AppCommand::ReturnToTown);
+                }
                 queue.0.push(AppCommand::DismissResult);
             }
         }
@@ -61,27 +85,6 @@ pub(super) fn keyboard(
                 .as_ref()
                 .is_some_and(|fight| fight.phase == FightPhase::Placement)
             {
-                if keys.just_pressed(KeyCode::KeyP) {
-                    selection.selected = Some(UnitId(1));
-                    if let Some(fight) = &snapshot.fight {
-                        for (index, unit) in fight
-                            .units
-                            .iter()
-                            .filter(|unit| unit.team == crate::domain::Team::Allies)
-                            .enumerate()
-                        {
-                            let slot = [
-                                HexSlot { column: 3, row: 6 },
-                                HexSlot { column: 2, row: 4 },
-                                HexSlot { column: 5, row: 7 },
-                            ][index];
-                            queue.0.push(AppCommand::Fight(FightCommand::Place {
-                                unit: unit.id,
-                                slot,
-                            }));
-                        }
-                    }
-                }
                 if keys.just_pressed(KeyCode::Space) {
                     queue.0.push(AppCommand::Fight(FightCommand::Start));
                 }
@@ -107,121 +110,174 @@ pub(super) fn keyboard(
 pub(super) fn pointer(
     buttons: Res<ButtonInput<MouseButton>>,
     game: Res<GameResource>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    panels: Query<(&ComputedNode, &UiGlobalTransform), With<UiRoot>>,
+    targets: PointerTargets,
     mut selection: ResMut<ViewState>,
     mut queue: ResMut<InputQueue>,
 ) {
-    if !buttons.just_pressed(MouseButton::Left) {
-        return;
-    }
     let snapshot = game.0.snapshot();
     if !matches!(
         snapshot.mode,
         GameMode::Dungeon | GameMode::CombatTest | GameMode::Town
     ) {
+        selection.dragging = None;
         return;
     }
-    let Ok(window) = windows.single() else {
+    let Ok(window) = targets.windows.single() else {
         return;
     };
     let Some(cursor) = window.cursor_position() else {
         return;
     };
-    if panels
+    let ui_cursor = cursor * window.scale_factor();
+    let over_bench = targets
+        .bench_areas
         .iter()
-        .any(|(node, transform)| node.contains_point(*transform, cursor * window.scale_factor()))
+        .any(|(node, transform)| node.contains_point(*transform, ui_cursor));
+
+    if buttons.just_released(MouseButton::Left)
+        && let Some(drag) = selection.dragging.take()
+    {
+        if drag.source == DragSource::Arena && over_bench {
+            queue
+                .0
+                .push(AppCommand::Fight(FightCommand::Bench { unit: drag.unit }));
+            return;
+        }
+        if targets
+            .panels
+            .iter()
+            .any(|(node, transform)| node.contains_point(*transform, ui_cursor))
+        {
+            return;
+        }
+        if !snapshot
+            .fight
+            .as_ref()
+            .is_some_and(|fight| fight.phase == FightPhase::Placement)
+        {
+            return;
+        }
+        let Ok((camera, transform)) = targets.cameras.single() else {
+            return;
+        };
+        if let Some(slot) =
+            slot_under_cursor(camera, transform, cursor).filter(|slot| slot.row >= ALLY_FIRST_ROW)
+        {
+            selection.selected = Some(drag.unit);
+            queue.0.push(AppCommand::Fight(FightCommand::Place {
+                unit: drag.unit,
+                slot,
+            }));
+        }
+        return;
+    }
+
+    if !buttons.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let placement = snapshot
+        .fight
+        .as_ref()
+        .filter(|fight| fight.phase == FightPhase::Placement);
+    if placement.is_some()
+        && let Some((_, _, card)) = targets
+            .bench_cards
+            .iter()
+            .find(|(node, transform, _)| node.contains_point(**transform, ui_cursor))
+    {
+        selection.selected = Some(card.0);
+        selection.dragging = Some(DragState {
+            unit: card.0,
+            source: DragSource::Bench,
+        });
+        return;
+    }
+    if targets
+        .panels
+        .iter()
+        .any(|(node, transform)| node.contains_point(*transform, ui_cursor))
     {
         return;
     }
-    let Ok((camera, transform)) = cameras.single() else {
+    let Ok((camera, transform)) = targets.cameras.single() else {
         return;
     };
     let Ok(ray) = camera.viewport_to_world(transform, cursor) else {
         return;
     };
-    if snapshot.mode == GameMode::Town {
-        let buildings = [
-            (super::scene::SHOP_POSITION, AppCommand::OpenShop),
-            (
-                super::scene::DUNGEON_POSITION,
-                AppCommand::Town(TownCommand::EnterDungeon {
-                    encounter: snapshot
-                        .town
-                        .campaign
-                        .as_ref()
-                        .map_or(FIRST_ENCOUNTER, |campaign| campaign.highest_unlocked),
-                }),
-            ),
-        ];
-        let hit = buildings
+    if snapshot.mode == GameMode::Town && snapshot.town_destination == TownDestination::Square {
+        let highest_unlocked = snapshot
+            .town
+            .campaign
+            .as_ref()
+            .map_or(FIRST_ENCOUNTER, |campaign| campaign.highest_unlocked);
+        let hit = super::town_scene::TOWN_LANDMARKS
             .into_iter()
-            .filter_map(|(position, command)| {
-                box_hit(
-                    ray,
-                    Vec3::new(position.x - 1.52, 0.0, position.z - 1.52),
-                    Vec3::new(position.x + 1.52, 3.05, position.z + 1.52),
-                )
-                .map(|distance| (distance, command))
+            .filter_map(|landmark| {
+                box_hit(ray, landmark.hitbox_min, landmark.hitbox_max)
+                    .map(|distance| (distance, landmark.id))
             })
             .min_by(|left, right| left.0.total_cmp(&right.0));
-        if let Some((_, command)) = hit {
-            queue.0.push(command);
+        if let Some((_, landmark)) = hit {
+            queue.0.push(super::town_scene::landmark_command(
+                landmark,
+                highest_unlocked,
+            ));
         }
         return;
     }
-    let Some(fight) = snapshot
-        .fight
-        .filter(|fight| fight.phase == FightPhase::Placement)
-    else {
+    let Some(fight) = placement else {
         return;
     };
-    // Unit selection is presentation-only. Deployment validity belongs to FightEngine.
     for unit in &fight.units {
-        if unit.team == crate::domain::Team::Allies
+        if unit.team == Team::Allies
             && let Some(position) = unit.position
             && let Ok(screen) =
                 camera.world_to_viewport(transform, Vec3::new(position.x, 0.65, position.z))
             && screen.distance(cursor) <= 24.0
         {
             selection.selected = Some(unit.id);
+            selection.dragging = Some(DragState {
+                unit: unit.id,
+                source: DragSource::Arena,
+            });
             return;
         }
     }
-    let Some(unit) = selection.selected else {
-        return;
-    };
+}
+
+fn slot_under_cursor(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    cursor: Vec2,
+) -> Option<HexSlot> {
+    let ray = camera.viewport_to_world(transform, cursor).ok()?;
     if ray.direction.y.abs() <= f32::EPSILON {
-        return;
+        return None;
     }
     let distance = (0.05 - ray.origin.y) / ray.direction.y;
     if distance < 0.0 {
-        return;
+        return None;
     }
     let point = ray.get_point(distance);
-    let position = crate::domain::Position {
+    let position = Position {
         x: point.x,
         z: point.z,
     };
-    let slot = (0..8)
-        .flat_map(|row| (0..7).map(move |column| HexSlot { column, row }))
+    let slot = (0..ARENA_ROWS)
+        .flat_map(|row| (0..ARENA_COLUMNS).map(move |column| HexSlot { column, row }))
         .min_by(|left, right| {
             left.center()
                 .distance(position)
                 .total_cmp(&right.center().distance(position))
         });
-    if let Some(slot) = slot.filter(|slot| {
+    slot.filter(|slot| {
         let center = slot.center();
         let x = (position.x - center.x).abs();
         let z = (position.z - center.z).abs();
         // Point-up hex, matching the rotated six-sided scene mesh.
         x <= 0.55 * 3.0_f32.sqrt() / 2.0 && z + x / 3.0_f32.sqrt() <= 0.55
-    }) {
-        queue
-            .0
-            .push(AppCommand::Fight(FightCommand::Place { unit, slot }));
-    }
+    })
 }
 
 fn box_hit(ray: Ray3d, minimum: Vec3, maximum: Vec3) -> Option<f32> {

@@ -1,13 +1,10 @@
 use bevy::prelude::*;
 
-use super::{GameResource, ViewState};
+use super::{GameResource, ViewState, town_scene};
 use crate::app::GameMode;
 use crate::catalog;
-use crate::domain::{AttackKind, HexSlot, Team, UnitId};
+use crate::domain::{ALLY_FIRST_ROW, ARENA_COLUMNS, ARENA_ROWS, AttackKind, HexSlot, Team, UnitId};
 use crate::fight::{FightSnapshot, UnitSnapshot};
-
-pub(super) const SHOP_POSITION: Vec3 = Vec3::new(-2.0, 1.0, -1.0);
-pub(super) const DUNGEON_POSITION: Vec3 = Vec3::new(2.2, 1.0, -2.0);
 
 #[derive(Component)]
 pub(super) struct SceneObject;
@@ -43,10 +40,21 @@ pub(super) struct SceneAssets {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct RenderedScene(Option<bool>);
+pub(super) struct RenderedScene(Option<SceneKind>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SceneKind {
+    Town,
+    Dungeon,
+    Marketplace,
+    Inventory,
+    Recruitment,
+    Library,
+}
 
 pub(super) fn setup(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -87,11 +95,12 @@ pub(super) fn setup(
             ..default()
         }),
     });
+    commands.insert_resource(town_scene::load_town_assets(&asset_server));
     commands.spawn((
         Camera3d::default(),
-        // Keep the tilted battlefield legible beside the left-hand HUD, using
-        // the same perspective and transform during placement and combat.
-        Transform::from_xyz(-1.6, 8.0, 10.0).looking_at(Vec3::new(-1.6, 0.0, 0.0), Vec3::Y),
+        // The arena fills the view; the camera stays fixed through placement
+        // and combat.
+        Transform::from_xyz(0.0, 10.0, 12.5).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
         PointLight {
@@ -108,6 +117,7 @@ pub(super) fn sync(
     mut commands: Commands,
     game: Res<GameResource>,
     assets: Res<SceneAssets>,
+    town_assets: Res<town_scene::TownAssets>,
     mut rendered: ResMut<RenderedScene>,
     selection: Res<ViewState>,
     objects: Query<Entity, With<SceneObject>>,
@@ -121,15 +131,36 @@ pub(super) fn sync(
     let snapshot = game.0.snapshot();
     let dungeon = matches!(snapshot.mode, GameMode::Dungeon | GameMode::CombatTest)
         || (snapshot.mode == GameMode::SaveBlocked && snapshot.fight.is_some());
-    let changed = rendered.0 != Some(dungeon);
+    let scene = if dungeon {
+        SceneKind::Dungeon
+    } else if snapshot.mode == GameMode::Town
+        && snapshot.town_destination == crate::app::TownDestination::Recruitment
+    {
+        SceneKind::Recruitment
+    } else if snapshot.mode == GameMode::Town
+        && snapshot.town_destination == crate::app::TownDestination::Marketplace
+    {
+        SceneKind::Marketplace
+    } else if snapshot.mode == GameMode::Town
+        && snapshot.town_destination == crate::app::TownDestination::Inventory
+    {
+        SceneKind::Inventory
+    } else if snapshot.mode == GameMode::Town
+        && snapshot.town_destination == crate::app::TownDestination::Library
+    {
+        SceneKind::Library
+    } else {
+        SceneKind::Town
+    };
+    let changed = rendered.0 != Some(scene);
     if changed {
         for entity in &objects {
             commands.entity(entity).despawn();
         }
-        build_environment(&mut commands, &assets, dungeon);
-        rendered.0 = Some(dungeon);
+        build_environment(&mut commands, &assets, &town_assets, scene);
+        rendered.0 = Some(scene);
     }
-    let Some(fight) = snapshot.fight.filter(|_| dungeon) else {
+    let Some(fight) = snapshot.fight.filter(|_| scene == SceneKind::Dungeon) else {
         return;
     };
     if !changed {
@@ -296,18 +327,31 @@ fn visual_transform(
     }
 }
 
-fn build_environment(commands: &mut Commands, assets: &SceneAssets, dungeon: bool) {
+fn build_environment(
+    commands: &mut Commands,
+    assets: &SceneAssets,
+    town_assets: &town_scene::TownAssets,
+    scene: SceneKind,
+) {
+    let ground_size = match scene {
+        SceneKind::Dungeon
+        | SceneKind::Marketplace
+        | SceneKind::Inventory
+        | SceneKind::Recruitment
+        | SceneKind::Library => 12.0,
+        SceneKind::Town => 9.0,
+    };
     spawn_mesh(
         commands,
         &assets.cube,
         &assets.stone,
-        Transform::from_xyz(0.0, -0.3, 0.0).with_scale(Vec3::new(9.0, 0.5, 9.0)),
+        Transform::from_xyz(0.0, -0.3, 0.0).with_scale(Vec3::new(ground_size, 0.5, ground_size)),
     );
-    if dungeon {
-        for row in 0..8 {
-            for column in 0..7 {
+    if scene == SceneKind::Dungeon {
+        for row in 0..ARENA_ROWS {
+            for column in 0..ARENA_COLUMNS {
                 let position = HexSlot { column, row }.center();
-                let material = if row >= 4 {
+                let material = if row >= ALLY_FIRST_ROW {
                     &assets.deployment
                 } else {
                     &assets.tile
@@ -321,30 +365,68 @@ fn build_environment(commands: &mut Commands, assets: &SceneAssets, dungeon: boo
                 );
             }
         }
-    } else {
-        for (position, material) in [
-            (SHOP_POSITION, &assets.shop),
-            (DUNGEON_POSITION, &assets.darkness),
-        ] {
+    } else if scene == SceneKind::Town {
+        town_scene::build_town(commands, town_assets, &assets.heroine, &assets.violet);
+    } else if scene == SceneKind::Marketplace {
+        for (index, x) in [-3.2, 0.0, 3.2].into_iter().enumerate() {
+            let material = if index == 1 {
+                &assets.violet
+            } else {
+                &assets.shop
+            };
             spawn_mesh(
                 commands,
                 &assets.cube,
                 material,
-                Transform::from_translation(position).with_scale(Vec3::new(2.2, 2.0, 2.0)),
+                Transform::from_xyz(x, 1.0, 0.0).with_scale(Vec3::new(2.2, 2.0, 2.0)),
             );
             spawn_mesh(
                 commands,
                 &assets.roof,
                 &assets.tile,
-                Transform::from_xyz(position.x, 2.4, position.z)
-                    .with_scale(Vec3::new(4.0, 1.0, 4.0)),
+                Transform::from_xyz(x, 2.4, 0.0).with_scale(Vec3::new(3.2, 1.0, 3.2)),
             );
         }
+    } else if scene == SceneKind::Inventory {
+        for (index, x) in [-2.4, 0.0, 2.4].into_iter().enumerate() {
+            let material = if index == 1 {
+                &assets.violet
+            } else {
+                &assets.shop
+            };
+            spawn_mesh(
+                commands,
+                &assets.cube,
+                material,
+                Transform::from_xyz(x, 0.75, 0.0).with_scale(Vec3::new(1.2, 1.5, 1.2)),
+            );
+        }
+    } else if scene == SceneKind::Library {
+        for (index, x) in [-3.0, -1.0, 1.0, 3.0].into_iter().enumerate() {
+            let material = if index.is_multiple_of(2) {
+                &assets.shop
+            } else {
+                &assets.violet
+            };
+            spawn_mesh(
+                commands,
+                &assets.cube,
+                material,
+                Transform::from_xyz(x, 1.2, -1.2).with_scale(Vec3::new(0.7, 2.4, 2.2)),
+            );
+        }
+    } else {
         spawn_mesh(
             commands,
-            &assets.heroine,
+            &assets.cube,
+            &assets.shop,
+            Transform::from_xyz(0.0, 1.0, 0.0).with_scale(Vec3::new(3.0, 2.0, 3.0)),
+        );
+        spawn_mesh(
+            commands,
+            &assets.roof,
             &assets.violet,
-            Transform::from_xyz(0.0, 0.65, 2.0),
+            Transform::from_xyz(0.0, 2.4, 0.0).with_scale(Vec3::new(5.0, 1.2, 5.0)),
         );
     }
 }

@@ -3,7 +3,7 @@ use torment::domain::*;
 use torment::fight::*;
 
 fn spec() -> BattleSpec {
-    catalog::battle_spec(BattleId(1), FIRST_ENCOUNTER).unwrap()
+    catalog::battle_spec(BattleId(1), FIRST_ENCOUNTER, &[AISLINN]).unwrap()
 }
 
 fn deploy(engine: &mut FightEngine, id: UnitId, slot: HexSlot) {
@@ -13,7 +13,7 @@ fn deploy(engine: &mut FightEngine, id: UnitId, slot: HexSlot) {
 }
 
 fn start(engine: &mut FightEngine) {
-    deploy(engine, UnitId(1), HexSlot { column: 3, row: 4 });
+    deploy(engine, UnitId(1), HexSlot { column: 3, row: 6 });
     engine.receive(FightCommand::Start).unwrap();
 }
 
@@ -64,8 +64,8 @@ fn placement_rejects_enemy_side_occupied_slots_and_preserves_state() {
     );
     for slot in [
         HexSlot { column: 3, row: 2 },
-        HexSlot { column: 7, row: 6 },
-        HexSlot { column: 0, row: 8 },
+        HexSlot { column: 9, row: 6 },
+        HexSlot { column: 0, row: 10 },
     ] {
         assert_eq!(
             engine.receive(FightCommand::Place {
@@ -181,11 +181,13 @@ fn melee_closes_distance_before_dealing_damage_and_obeys_cooldown() {
 
 #[test]
 fn ranged_stops_in_range_and_damage_waits_for_projectile_impact() {
-    let mut engine = FightEngine::new(duel(AttackKind::Ranged {
+    let mut battle = duel(AttackKind::Ranged {
         projectile_speed: 1.0,
-    }))
-    .unwrap();
-    start(&mut engine);
+    });
+    battle.enemies[0].1 = HexSlot { column: 3, row: 4 };
+    let mut engine = FightEngine::new(battle).unwrap();
+    deploy(&mut engine, UnitId(1), HexSlot { column: 3, row: 5 });
+    engine.receive(FightCommand::Start).unwrap();
     let initial = engine.snapshot();
     let events = engine.tick();
     assert!(events.contains(&FightEvent::ProjectileSpawned {
@@ -355,7 +357,7 @@ fn invalid_stats_duplicate_ids_teams_and_enemy_slots_are_rejected() {
     battle.allies[0].team = Team::Torment;
     cases.push(battle);
     let mut battle = spec();
-    battle.enemies[0].1.row = 4;
+    battle.enemies[0].1.row = 5;
     cases.push(battle);
     let mut battle = spec();
     battle.enemies[1].1 = battle.enemies[0].1;
@@ -370,8 +372,8 @@ fn invalid_stats_duplicate_ids_teams_and_enemy_slots_are_rejected() {
 
 #[test]
 fn first_encounter_finishes_from_every_legal_single_heroine_placement() {
-    for row in 4..8 {
-        for column in 0..7 {
+    for row in ALLY_FIRST_ROW..ARENA_ROWS {
+        for column in 0..ARENA_COLUMNS {
             let mut engine = FightEngine::new(spec()).unwrap();
             deploy(&mut engine, UnitId(1), HexSlot { column, row });
             engine.receive(FightCommand::Start).unwrap();
@@ -402,8 +404,8 @@ fn congested_melee_routes_around_stationary_ranged_allies_instead_of_pushing_thr
     let origin = HexSlot { column: 3, row: 7 };
     deploy(&mut engine, UnitId(1), origin);
     let blockers = [
-        (UnitId(2), HexSlot { column: 3, row: 4 }),
-        (UnitId(3), HexSlot { column: 4, row: 4 }),
+        (UnitId(2), HexSlot { column: 3, row: 5 }),
+        (UnitId(3), HexSlot { column: 4, row: 5 }),
     ];
     for (id, slot) in blockers {
         deploy(&mut engine, id, slot);
@@ -512,8 +514,8 @@ fn projectile_expires_when_target_dies_and_never_retargets_another_enemy() {
         .push((survivor, HexSlot { column: 6, row: 0 }));
     battle.allies.push(executioner);
     let mut engine = FightEngine::new(battle).unwrap();
-    deploy(&mut engine, UnitId(1), HexSlot { column: 4, row: 4 });
-    deploy(&mut engine, UnitId(4), HexSlot { column: 3, row: 4 });
+    deploy(&mut engine, UnitId(1), HexSlot { column: 4, row: 6 });
+    deploy(&mut engine, UnitId(4), HexSlot { column: 3, row: 6 });
     engine.receive(FightCommand::Start).unwrap();
     let events = engine.tick();
     assert!(events.contains(&FightEvent::ProjectileSpawned {

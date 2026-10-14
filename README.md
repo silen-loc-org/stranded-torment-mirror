@@ -1,26 +1,24 @@
 # Torment
 
-Female heroines stand together against the Torment, a dark force embodying misogyny and hatred of women.
+Female heroines stand together against the Torment, a dark force embodying misogyny and hatred of women. The game is a persistent fantasy auto-battler prototype: choose a heroine, build a company in Town, arrange the party, then watch an automatic fight on a tilted 3D battlefield.
 
-### Characters
+## Campaign
 
-- Aislinn -> Witch - born from a dream of a Mermaid
-- Finella -> Assassin - started by killing a King
-- Atlanta -> Hunteress - grew in fame by bow and arrow
+At the beginning, choose one starting heroine and a placeholder goddess:
 
-## Playable prototype
+- **Aislinn** — ranged
+- **Finella** — melee
+- **Atlanta** — ranged
 
-Choose Aislinn and a placeholder goddess, enter the dungeon from a 3D Town, arrange your team on friendly hexes, then start automatic combat against dark Silencers and Spitebound. Combat runs at 30 ticks/second with continuous movement, target acquisition, melee attacks, cooldowns, body separation/lateral steering, and ranged projectiles that deal damage on impact. Every victory, defeat, or draw returns to Town and awards 5 Wrath per kill plus 25 for a victory.
+Your chosen heroine is the only member of the initial campaign roster. Recruit the other heroines at Town's Recruitment Hall for **30 Wrath each**. Recruitment is permanent for that campaign. Buy gear at the Marketplace, then equip it from the dedicated Inventory screen.
 
-Fight and Town engines are independent of Bevy; a coordinator routes their events and storage transitions. The native view uses actual 3D meshes, lighting, and a tilted camera for both Town and the dungeon. Unit positions, health bars, projectiles, and fight results are derived from engine snapshots.
+Town is a fixed-camera 3D square with a dungeon entrance, Recruitment Hall, Marketplace, and Library. The Marketplace is a separate 3D view with placeholder stalls; Inventory is a separate screen for browsing owned gear and managing heroine loadouts. The Library stores the latest **100** settled campaign battle reports, newest first. Victory, defeat, and draw reports include the verified kill count, time, and Wrath breakdown. Results are not shown as an automatic Town popup.
 
-The Town shop sells persistent equipment. Two items can be equipped to Aislinn, with no duplicate equipped item types. Victory unlocks the next of three dungeon levels; unlocked levels can be replayed. Losing does not remove Wrath, owned/equipped items, the chosen goddess, or previous unlocks. Fallen heroines recover before the next fight.
+Wrath is shown at the top right during campaign play. Battles use a **9×10 hex arena**. During placement, available heroines wait on a bench along the bottom; drag one onto a friendly hex to deploy her, drag a deployed heroine to a different friendly hex to reposition, or drag her back to the bench. Combat is automatic after it starts. Every kill earns 5 Wrath; victory adds 25 more. Losses and draws do not remove previously earned Wrath, recruits, equipment, or unlocked encounters.
 
-The **AI combat test** temporarily adds melee Finella and ranged Atlanta alongside Aislinn against two melee and two ranged enemies. It uses the same fight engine, but awards no Wrath and never changes the saved campaign.
+The three defined encounters unlock in order on victory; unlocked encounters can be replayed. Each heroine can equip one item in each of six slots: Weapon, Boots, Trousers, Body, Amulet, and Head. Replacing an occupied slot returns its previous item to inventory.
 
-**Prototype limits:** character/building models are procedural placeholders, Town uses a fixed clickable camera rather than free roaming, and there are three encounters and one local campaign slot. Goddess blessings, Aislinn's named abilities/Bran companion, recruitment, and mid-fight resume are not implemented. Visual appearance and UI interactions have not been tested; all behavioral verification is headless.
-
-### Build and run
+## Build and run
 
 Use Rust 1.99 (configured in `mise.toml`), a graphical desktop, and a Vulkan-capable graphics driver. The native window supports Linux X11 and Wayland.
 
@@ -28,54 +26,56 @@ Use Rust 1.99 (configured in `mise.toml`), a graphical desktop, and a Vulkan-cap
 cargo run
 ```
 
-The first native build compiles Bevy and can take time. No downloaded character models or external art files are required.
+The first native build compiles Bevy and can take time. Town square scenery uses the bundled castle-object models and textures; characters and several other scenes still use procedural placeholders. No assets are downloaded at runtime.
 
-### Controls
+### Local pre-recruited test campaign
 
-Buttons expose the same commands as these keyboard shortcuts:
+To test a two-heroine campaign without changing your normal save:
 
-Scroll the left panel to reach controls and equipment below the fold.
+```sh
+cargo run -- --test-campaign
+```
 
-- **1 / 2 / 3:** choose Aislinn with placeholder Goddess I / II / III and begin in Town.
-- **Town:** click the left shop building or right dungeon entrance. Buttons select any unlocked level; **D** enters the highest unlocked level.
-- **S:** open the shop; **Esc** closes it and dismisses any result. Buy, Equip, and Unequip are separately saved transactions.
-- **Mouse during placement:** select a bench ally with her button (or click a deployed ally), then click a friendly hex to deploy/reposition her. Bench buttons remove units; occupied/enemy-side hexes are rejected.
-- **P:** quick-deploy the normal heroine or all three test allies to default friendly hexes.
-- **Space:** start automatic combat. The camera stays fixed from placement through fighting; you cannot issue combat orders.
-- **Esc during placement:** cancel and return to Town. Active combat cannot be abandoned.
-- **T in Town:** enter the isolated AI combat test. **Esc** can exit test mode at any time.
-- **R:** retry a failed save, or recover an available backup on the recovery screen.
+The first run seeds `target/test-campaign/` from `tests/fixtures/campaign-with-finella.json`. That campaign starts with Aislinn and has Finella already recruited, plus 100 test-only Wrath. Later runs resume that separate test save. The fixture is not modified, and the test campaign never reads or writes the normal XDG/HOME save. Removing the generated `target/test-campaign/` directory causes it to be seeded again.
 
-Unresolved fights end in a draw after 180 simulated seconds. Simultaneous elimination is also a draw. Only victory grants its bonus and unlocks the next level.
+## Controls
 
-### Shop
+- **Starting selection:** choose any heroine and goddess with the on-screen choices. **1 / 2 / 3** are shortcuts for Aislinn with placeholder Goddess I / II / III.
+- **Town:** click a building or use the on-screen controls. **D** enters the highest unlocked encounter.
+- **S:** enter the Marketplace. **I:** open Inventory. **Esc** returns to Town from Marketplace, Inventory, Recruitment Hall, or Library.
+- **Recruitment Hall:** recruit any heroine not already in your company for 30 Wrath.
+- **Placement:** drag a heroine from the bottom bench to friendly ground. Drag a deployed heroine to reposition her or back onto the bench to remove her. Occupied or enemy-side hexes are rejected. **Space** starts the fight.
+- **Combat:** automatic after starting; no player orders. Normal campaign combat cannot be abandoned. Unresolved fights draw after 180 simulated seconds; simultaneous elimination is also a draw.
+- **T in Town:** enter the isolated AI combat test. It uses Aislinn, Finella, and Atlanta, awards no Wrath, and never changes campaign reports or progression. **Esc** can exit test mode.
+- **R:** retry a failed save or recover an available backup on the recovery screen.
 
-| Item | Cost | Bonus |
-| --- | ---: | --- |
-| Mistbound Charm | 20 Wrath | +25 health |
-| Wrathglass Focus | 30 Wrath | +4 attack damage |
-| Wayfarer's Wrap | 25 Wrath | +0.3 movement speed |
+## Marketplace goods
 
-Items must be owned and assigned to a female campaign-roster member. Test allies are not permanent roster members and cannot receive campaign items.
+| Item | Slot | Cost | Bonus |
+| --- | --- | ---: | --- |
+| Mistbound Charm | Amulet | 20 Wrath | +25 health |
+| Wrathglass Focus | Weapon | 30 Wrath | +4 attack damage |
+| Wayfarer's Wrap | Body | 25 Wrath | +0.3 movement speed |
+| Ashen Greaves | Boots | 25 Wrath | +0.2 movement speed |
+| Duelist's Trousers | Trousers | 25 Wrath | +20 health |
+| Gloam Hood | Head | 30 Wrath | +2 attack damage |
 
-### Saves and recovery
+Purchases are made only at the Marketplace; equipping and unequipping happen only in Inventory. Both are separate saved transactions. Items must be owned and assigned to a heroine in the campaign roster. Failed writes block further changes until the exact pending transaction is retried.
 
-- The Linux save is `$XDG_DATA_HOME/torment/campaign.json`, falling back to `$HOME/.local/share/torment/campaign.json`. Relative/empty XDG paths fall back to HOME.
-- Initial choices, dungeon battle-ID reservations, every completed fight, and purchases/equipment changes are saved automatically before state is committed. Closing during combat loads the prior campaign checkpoint in Town; current combat and mid-fight kills are not saved.
-- Writes use a synced temporary file and atomic rename. `campaign.json.bak` retains the preceding valid checkpoint. Only one process can own the campaign directory at a time.
-- A failed save blocks further state changes and preserves the previously committed state. Fix the storage problem and press **R**; retry cannot double-award rewards or double-charge purchases. Pending unsaved changes remain in memory and are lost if you quit before a successful retry.
-- Corrupt, unknown-content, or unsupported-version saves are never silently overwritten. The recovery screen offers a valid backup if available, or explicit start-over confirmation. Recovery may roll back one checkpoint. Confirming start over does not overwrite until you choose and successfully save a new heroine/goddess.
-- Persistence handles ordinary interrupted writes, not a guarantee against every power-loss/filesystem failure. There are no cloud services, accounts, or secrets.
+## Saves and recovery
 
-### Code boundaries
+- The normal Linux save is `$XDG_DATA_HOME/torment/campaign.json`, falling back to `$HOME/.local/share/torment/campaign.json`. Relative/empty XDG paths fall back to HOME.
+- Save version 1 campaigns migrate to version 2 without adding recruits or dropping progress. The Library history is empty until new fights are settled.
+- Initial choices, recruitment, battle-ID reservations, settled rewards/reports, purchases, and equipment changes are saved before state is committed. Closing during combat resumes the last committed campaign in Town; active combat is not saved.
+- Writes use a synced temporary file and atomic rename. `campaign.json.bak` retains the preceding valid checkpoint. Only one process can own a campaign directory at a time.
+- Corrupt, unknown-content, or unsupported-version saves are never silently overwritten. Recovery offers a valid backup when possible, or requires explicit start-over confirmation.
+- The test campaign uses a separate save directory under `target/`; it does not alter the normal campaign.
 
-- `src/fight/`: pure placement/combat engine, receiving commands and emitting events/snapshots.
-- `src/town.rs`: pure campaign/shop/equipment/reward engine with staged transitions.
-- `src/persistence.rs`: versioned filesystem and in-memory storage adapters.
-- `src/app.rs`: event routing, save-before-commit, recovery, and simulation clock.
-- `src/view/`: native Bevy rendering/input only. Bevy entity IDs and presentation timers never enter engine rules.
+## Prototype limits
 
-### Verification without a window
+Character models and non-Town destination scenes are still procedural blockouts. The Town square now uses the supplied modular castle-object kit rather than custom-made art. There is no free-roaming Town, goddess blessings, Aislinn's named abilities/Bran companion, or mid-fight resume. Automated behavior tests remain headless and do not drive UI input, hover, or window layout. The Inventory screen uses placeholder icons and has not had a custom art pass.
+
+## Verification without a window
 
 ```sh
 cargo test --no-default-features
@@ -85,4 +85,4 @@ cargo clippy --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 ```
 
-Behavioral tests call the engines and coordinator directly, with in-memory/failure-injecting stores and isolated filesystem directories. They include 20 real win/loss/disk-restart cycles preserving choices, Wrath, equipment, and progression. No tests initialize Bevy or drive the UI. `mise run test` uses the same headless feature selection with Nextest.
+Behavioral tests call the engines, coordinator, and persistence adapter directly, with failure-injecting stores and isolated filesystem directories. They cover all three starting heroines, six-slot equipment and battle bonuses, Marketplace/Inventory command boundaries, the separate pre-recruited test save, report history, migration/recovery, and 20 real win/loss/restart cycles with Aislinn and recruited Finella. The cycles retain the roster, equipment, Wrath, progression, and battle reports. No test initializes Bevy or drives native UI input. `mise run test` selects the same headless engine tests through Nextest.

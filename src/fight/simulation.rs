@@ -349,7 +349,11 @@ fn toward(from: Position, to: Position, travel: f32) -> Position {
 
 fn clamp_position(position: Position, radius: f32) -> Position {
     Position {
-        x: position.x.clamp(-3.8 + radius, 3.8 - radius),
-        z: position.z.clamp(-3.6 + radius, 3.6 - radius),
+        x: position
+            .x
+            .clamp(-ARENA_X_LIMIT + radius, ARENA_X_LIMIT - radius),
+        z: position
+            .z
+            .clamp(-ARENA_Z_LIMIT + radius, ARENA_Z_LIMIT - radius),
     }
 }

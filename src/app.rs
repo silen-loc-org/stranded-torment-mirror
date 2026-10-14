@@ -29,7 +29,7 @@ mod tests {
     }
 
     #[test]
-    fn twenty_real_win_loss_disk_restart_cycles_keep_choices_equipment_wrath_and_progress() {
+    fn twenty_real_two_hero_win_loss_restarts_preserve_reports_and_progress() {
         let directory = support::TempDirectory::new();
         let transition = TownEngine::new()
             .receive(TownCommand::NewCampaign {
@@ -38,6 +38,7 @@ mod tests {
             })
             .unwrap();
         let mut initial = transition.campaign().clone();
+        initial.roster.push(crate::catalog::FINELLA);
         initial.wrath = 100;
         initial.inventory = vec![
             OwnedItem {
@@ -66,15 +67,35 @@ mod tests {
             }));
             if cycle % 2 == 1 {
                 // Test-only wound fixture, not a public result/cheat command:
-                // real production simulation kills one enemy then loses.
+                // deploy both recruited heroines, kill one enemy, then lose.
                 let mut spec = game.active_battle.as_ref().unwrap().clone();
-                spec.allies[0].stats.health = 1;
+                for ally in &mut spec.allies {
+                    ally.stats.health = 1;
+                    ally.stats.attack_range = 10.0;
+                }
+                spec.allies[0].stats.damage = 0;
+                spec.allies[1].stats.damage = 100;
                 spec.enemies[0].0.stats.health = 1;
+                spec.enemies[1].1 = HexSlot { column: 8, row: 4 };
+                spec.enemies[1].0.attack = AttackKind::Melee;
+                for (enemy, _) in &mut spec.enemies {
+                    enemy.stats.attack_range = 10.0;
+                    enemy.stats.damage = 100;
+                }
                 game.fight = Some(FightEngine::new(spec).unwrap());
             }
+            let (aislinn_slot, finella_slot) = if cycle % 2 == 1 {
+                (HexSlot { column: 8, row: 5 }, HexSlot { column: 3, row: 5 })
+            } else {
+                (HexSlot { column: 3, row: 6 }, HexSlot { column: 4, row: 7 })
+            };
             game.receive(AppCommand::Fight(FightCommand::Place {
                 unit: UnitId(1),
-                slot: HexSlot { column: 3, row: 4 },
+                slot: aislinn_slot,
+            }));
+            game.receive(AppCommand::Fight(FightCommand::Place {
+                unit: UnitId(2),
+                slot: finella_slot,
             }));
             game.receive(AppCommand::Fight(FightCommand::Start));
             let mut damage_seen = false;
@@ -106,8 +127,11 @@ mod tests {
                 }
             );
             assert_eq!(reward.total_wrath, if cycle % 2 == 0 { 35 } else { 5 });
-            expected_wrath += reward.total_wrath;
             let expected = game.snapshot().town.campaign.unwrap();
+            assert_eq!(expected.battle_reports.len(), cycle as usize + 1);
+            assert_eq!(expected.battle_reports[0].summary.id, BattleId(cycle + 1));
+            assert_eq!(expected.battle_reports[0].summary.outcome, summary.outcome);
+            expected_wrath += reward.total_wrath;
             assert_eq!(expected.wrath, expected_wrath);
             assert_eq!(expected.goddess, initial.goddess);
             assert_eq!(expected.roster, initial.roster);
@@ -127,7 +151,7 @@ mod tests {
         assert_eq!(expected_wrath, 500);
         assert_eq!(catalog::gender(AISLINN), Some(Gender::Female));
         println!(
-            "20/20 real fight + disk restart cycles passed: 10 victories, 10 defeats, retained equipment/choices/progression, final Wrath {expected_wrath}"
+            "20/20 real two-hero fight + disk restart cycles passed: 10 victories, 10 defeats, retained roster/equipment/reports, final Wrath {expected_wrath}"
         );
     }
 }
@@ -140,12 +164,23 @@ pub enum SaveStatus {
     RecoveryRequired,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TownDestination {
+    Square,
+    Marketplace,
+    Inventory,
+    Recruitment,
+    Library,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppCommand {
     Town(TownCommand),
     Fight(FightCommand),
-    OpenShop,
-    CloseShop,
+    OpenMarketplace,
+    OpenInventory,
+    OpenRecruitment,
+    OpenLibrary,
     ReturnToTown,
     DismissResult,
     RetrySave,
@@ -167,9 +202,10 @@ pub enum AppEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppSnapshot {
     pub mode: GameMode,
+    pub town_destination: TownDestination,
+    pub is_test_campaign: bool,
     pub town: TownSnapshot,
     pub fight: Option<FightSnapshot>,
-    pub shop_open: bool,
     pub last_result: Option<(BattleSummary, RewardBreakdown)>,
     pub message: Option<String>,
     pub save_status: SaveStatus,
@@ -183,9 +219,10 @@ pub struct Game<S: CampaignStore> {
     active_battle: Option<BattleSpec>,
     store: S,
     mode: GameMode,
+    town_destination: TownDestination,
+    is_test_campaign: bool,
     pending: Option<TownTransition>,
     accumulator: f64,
-    shop_open: bool,
     last_result: Option<(BattleSummary, RewardBreakdown)>,
     message: Option<String>,
     save_status: SaveStatus,
@@ -196,7 +233,9 @@ pub struct Game<S: CampaignStore> {
 
 impl<S: CampaignStore> Game<S> {
     pub fn load(store: S) -> Result<Self, SaveError> {
-        let (town, mode, save_status, recovery_backup, message) = match store.load()? {
+        let is_test_campaign = store.is_test_campaign();
+        let loaded = store.load()?;
+        let (town, mode, save_status, recovery_backup, message) = match loaded {
             LoadOutcome::Missing => (
                 TownEngine::new(),
                 GameMode::Selection,
@@ -227,9 +266,10 @@ impl<S: CampaignStore> Game<S> {
             active_battle: None,
             store,
             mode,
+            town_destination: TownDestination::Square,
+            is_test_campaign,
             pending: None,
             accumulator: 0.0,
-            shop_open: false,
             last_result: None,
             message,
             save_status,
@@ -278,17 +318,44 @@ impl<S: CampaignStore> Game<S> {
         match command {
             AppCommand::Town(command) => self.receive_town(command),
             AppCommand::Fight(command) => self.receive_fight(command),
-            AppCommand::OpenShop if self.mode == GameMode::Town => {
-                self.shop_open = true;
+            AppCommand::OpenMarketplace
+                if self.mode == GameMode::Town
+                    && self.town_destination == TownDestination::Square =>
+            {
+                self.town_destination = TownDestination::Marketplace;
                 Vec::new()
             }
-            AppCommand::CloseShop if self.mode == GameMode::Town => {
-                self.shop_open = false;
+            AppCommand::OpenInventory
+                if self.mode == GameMode::Town
+                    && self.town_destination == TownDestination::Square =>
+            {
+                self.town_destination = TownDestination::Inventory;
+                Vec::new()
+            }
+            AppCommand::OpenRecruitment
+                if self.mode == GameMode::Town
+                    && self.town_destination == TownDestination::Square =>
+            {
+                self.town_destination = TownDestination::Recruitment;
+                Vec::new()
+            }
+            AppCommand::OpenLibrary
+                if self.mode == GameMode::Town
+                    && self.town_destination == TownDestination::Square =>
+            {
+                self.town_destination = TownDestination::Library;
                 Vec::new()
             }
             AppCommand::DismissResult if self.mode == GameMode::Town => {
                 self.last_result = None;
                 self.last_result_is_test = false;
+                Vec::new()
+            }
+            AppCommand::ReturnToTown
+                if self.mode == GameMode::Town
+                    && self.town_destination != TownDestination::Square =>
+            {
+                self.town_destination = TownDestination::Square;
                 Vec::new()
             }
             AppCommand::ReturnToTown
@@ -305,7 +372,10 @@ impl<S: CampaignStore> Game<S> {
                 self.accumulator = 0.0;
                 vec![AppEvent::ModeChanged(self.mode)]
             }
-            AppCommand::StartCombatTest if self.mode == GameMode::Town => {
+            AppCommand::StartCombatTest
+                if self.mode == GameMode::Town
+                    && self.town_destination == TownDestination::Square =>
+            {
                 let spec =
                     crate::catalog::test_battle_spec().expect("valid static combat-test catalog");
                 self.fight =
@@ -313,7 +383,6 @@ impl<S: CampaignStore> Game<S> {
                 self.active_battle = Some(spec);
                 self.mode = GameMode::CombatTest;
                 self.accumulator = 0.0;
-                self.shop_open = false;
                 self.last_result = None;
                 self.last_result_is_test = false;
                 vec![AppEvent::ModeChanged(self.mode)]
@@ -325,9 +394,17 @@ impl<S: CampaignStore> Game<S> {
     fn receive_town(&mut self, command: TownCommand) -> Vec<AppEvent> {
         let allowed = match &command {
             TownCommand::NewCampaign { .. } => self.mode == GameMode::Selection,
-            TownCommand::EnterDungeon { .. } => self.mode == GameMode::Town,
-            TownCommand::Buy { .. } | TownCommand::Equip { .. } | TownCommand::Unequip { .. } => {
-                self.mode == GameMode::Town
+            TownCommand::EnterDungeon { .. } => {
+                self.mode == GameMode::Town && self.town_destination == TownDestination::Square
+            }
+            TownCommand::Recruit { .. } => {
+                self.mode == GameMode::Town && self.town_destination == TownDestination::Recruitment
+            }
+            TownCommand::Buy { .. } => {
+                self.mode == GameMode::Town && self.town_destination == TownDestination::Marketplace
+            }
+            TownCommand::Equip { .. } | TownCommand::Unequip { .. } => {
+                self.mode == GameMode::Town && self.town_destination == TownDestination::Inventory
             }
             // Only observed engine completion can enter the settlement path.
             TownCommand::Settle(_) => false,
@@ -392,19 +469,20 @@ impl<S: CampaignStore> Game<S> {
         for event in town_events {
             match &event {
                 TownEvent::CampaignCreated | TownEvent::CampaignRestored => {
-                    self.mode = GameMode::Town
+                    self.mode = GameMode::Town;
+                    self.town_destination = TownDestination::Square;
                 }
-                TownEvent::Purchased { .. } | TownEvent::EquipmentChanged { .. } => {
-                    self.mode = GameMode::Town
-                }
+                TownEvent::HeroineRecruited { .. }
+                | TownEvent::Purchased { .. }
+                | TownEvent::EquipmentChanged { .. } => self.mode = GameMode::Town,
                 TownEvent::DungeonPrepared(spec) => {
                     // Town emits only validated catalog-backed specifications.
                     self.fight =
                         Some(FightEngine::new(spec.clone()).expect("validated Town battle"));
                     self.active_battle = Some(spec.clone());
                     self.mode = GameMode::Dungeon;
+                    self.town_destination = TownDestination::Square;
                     self.accumulator = 0.0;
-                    self.shop_open = false;
                     self.last_result = None;
                     self.last_result_is_test = false;
                 }
@@ -414,6 +492,7 @@ impl<S: CampaignStore> Game<S> {
                     self.fight = None;
                     self.active_battle = None;
                     self.mode = GameMode::Town;
+                    self.town_destination = TownDestination::Square;
                     self.accumulator = 0.0;
                 }
             }
@@ -492,9 +571,10 @@ impl<S: CampaignStore> Game<S> {
     pub fn snapshot(&self) -> AppSnapshot {
         AppSnapshot {
             mode: self.mode,
+            town_destination: self.town_destination,
+            is_test_campaign: self.is_test_campaign,
             town: self.town.snapshot(),
             fight: self.fight.as_ref().map(FightEngine::snapshot),
-            shop_open: self.shop_open,
             last_result: self.last_result.clone(),
             message: self.message.clone(),
             save_status: self.save_status,

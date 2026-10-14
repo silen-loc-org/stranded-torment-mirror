@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "campaign": {
+    "starting_heroine": 1,
+    "goddess": 1,
+    "roster": [1, 2],
+    "wrath": 100,
+    "inventory": [],
+    "highest_unlocked": 1,
+    "next_battle_id": 1,
+    "next_item_id": 1,
+    "last_settled": null,
+    "battle_reports": []
+  }
+}

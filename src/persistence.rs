@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::town::Campaign;
 use serde::{Deserialize, Serialize};
 
-pub const SAVE_VERSION: u32 = 1;
+pub const SAVE_VERSION: u32 = 2;
 const MAX_SAVE_BYTES: u64 = 1_048_576;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +15,44 @@ const MAX_SAVE_BYTES: u64 = 1_048_576;
 pub struct SaveDocument {
     pub version: u32,
     pub campaign: Campaign,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaveDocumentV1 {
+    version: u32,
+    campaign: CampaignV1,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CampaignV1 {
+    starting_heroine: crate::domain::CharacterId,
+    goddess: crate::domain::GoddessId,
+    roster: Vec<crate::domain::CharacterId>,
+    wrath: u64,
+    inventory: Vec<crate::town::OwnedItem>,
+    highest_unlocked: crate::domain::EncounterId,
+    next_battle_id: crate::domain::BattleId,
+    next_item_id: crate::domain::ItemInstanceId,
+    last_settled: Option<crate::domain::BattleId>,
+}
+
+impl From<CampaignV1> for Campaign {
+    fn from(old: CampaignV1) -> Self {
+        Self {
+            starting_heroine: old.starting_heroine,
+            goddess: old.goddess,
+            roster: old.roster,
+            wrath: old.wrath,
+            inventory: old.inventory,
+            highest_unlocked: old.highest_unlocked,
+            next_battle_id: old.next_battle_id,
+            next_item_id: old.next_item_id,
+            last_settled: old.last_settled,
+            battle_reports: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +80,9 @@ impl std::error::Error for SaveError {}
 pub trait CampaignStore {
     fn load(&self) -> Result<LoadOutcome, SaveError>;
     fn save(&mut self, campaign: &Campaign) -> Result<(), SaveError>;
+    fn is_test_campaign(&self) -> bool {
+        false
+    }
     /// Only called after explicit recovery/reset consent, never for ordinary saves.
     fn recover(&mut self, campaign: &Campaign) -> Result<(), SaveError> {
         self.save(campaign)
@@ -71,6 +112,7 @@ impl CampaignStore for MemoryCampaignStore {
 
 pub struct FileCampaignStore {
     directory: PathBuf,
+    test_campaign: bool,
     // The open, exclusively locked file is retained until the store is dropped.
     lock: File,
 }
@@ -101,6 +143,33 @@ impl FileCampaignStore {
     }
 
     pub fn at_directory(directory: PathBuf) -> Result<Self, SaveError> {
+        Self::open(directory, false)
+    }
+
+    pub fn for_test_campaign() -> Result<Self, SaveError> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        Self::for_test_campaign_at(
+            root.join("target/test-campaign"),
+            root.join("tests/fixtures/campaign-with-finella.json"),
+        )
+    }
+
+    pub fn for_test_campaign_at(directory: PathBuf, fixture: PathBuf) -> Result<Self, SaveError> {
+        let mut store = Self::open(directory, true)?;
+        if matches!(store.load()?, LoadOutcome::Missing) {
+            let bytes = fs::read(&fixture).map_err(|error| io_error(&fixture, error))?;
+            let campaign = decode_campaign(&bytes).map_err(|message| SaveError {
+                message: format!(
+                    "Invalid test campaign fixture {}: {message}",
+                    fixture.display()
+                ),
+            })?;
+            store.save(&campaign)?;
+        }
+        Ok(store)
+    }
+
+    fn open(directory: PathBuf, test_campaign: bool) -> Result<Self, SaveError> {
         fs::create_dir_all(&directory).map_err(|error| io_error(&directory, error))?;
         let path = directory.join("campaign.lock");
         let lock = OpenOptions::new()
@@ -113,7 +182,11 @@ impl FileCampaignStore {
         lock.try_lock().map_err(|error| SaveError {
             message: format!("Cannot lock {}: {error}. Another Torment process may already be using this campaign.", path.display()),
         })?;
-        Ok(Self { directory, lock })
+        Ok(Self {
+            directory,
+            test_campaign,
+            lock,
+        })
     }
 
     pub fn directory(&self) -> &Path {
@@ -139,27 +212,7 @@ impl FileCampaignStore {
                 path.display()
             )));
         }
-        let parse = || -> Result<Campaign, String> {
-            let value: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|error| format!("Invalid JSON: {error}"))?;
-            let version = value
-                .get("version")
-                .and_then(serde_json::Value::as_u64)
-                .ok_or_else(|| "Missing or invalid save version".to_owned())?;
-            if version != u64::from(SAVE_VERSION) {
-                return Err(format!(
-                    "Unsupported save version {version}; this build reads version {SAVE_VERSION}"
-                ));
-            }
-            let document: SaveDocument = serde_json::from_value(value)
-                .map_err(|error| format!("Invalid save schema: {error}"))?;
-            document
-                .campaign
-                .validate()
-                .map_err(|error| format!("Invalid campaign: {error}"))?;
-            Ok(document.campaign)
-        };
-        Ok(match parse() {
+        Ok(match decode_campaign(&bytes) {
             Ok(campaign) => ReadDocument::Valid { campaign, bytes },
             Err(reason) => ReadDocument::Invalid(format!("{}: {reason}", path.display())),
         })
@@ -246,6 +299,43 @@ impl CampaignStore for FileCampaignStore {
     fn recover(&mut self, campaign: &Campaign) -> Result<(), SaveError> {
         self.write_atomic(campaign, true)
     }
+
+    fn is_test_campaign(&self) -> bool {
+        self.test_campaign
+    }
+}
+
+fn decode_campaign(bytes: &[u8]) -> Result<Campaign, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| format!("Invalid JSON: {error}"))?;
+    let version = value
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "Missing or invalid save version".to_owned())?;
+    let campaign = match version {
+        1 => {
+            let document: SaveDocumentV1 = serde_json::from_value(value)
+                .map_err(|error| format!("Invalid version 1 save schema: {error}"))?;
+            if document.version != 1 {
+                return Err("Version 1 save has a mismatched document version".into());
+            }
+            document.campaign.into()
+        }
+        version if version == u64::from(SAVE_VERSION) => {
+            let document: SaveDocument = serde_json::from_value(value)
+                .map_err(|error| format!("Invalid save schema: {error}"))?;
+            document.campaign
+        }
+        _ => {
+            return Err(format!(
+                "Unsupported save version {version}; this build reads versions 1 and {SAVE_VERSION}"
+            ));
+        }
+    };
+    campaign
+        .validate()
+        .map_err(|error| format!("Invalid campaign: {error}"))?;
+    Ok(campaign)
 }
 
 impl Drop for FileCampaignStore {

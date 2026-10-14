@@ -1,6 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub const ARENA_COLUMNS: u8 = 9;
+pub const ARENA_ROWS: u8 = 10;
+pub const ALLY_FIRST_ROW: u8 = 5;
+pub const ARENA_X_LIMIT: f32 = 5.0;
+pub const ARENA_Z_LIMIT: f32 = 4.8;
+pub const MAX_BATTLE_REPORTS: usize = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CharacterId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +18,38 @@ pub struct ItemId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemInstanceId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EquipmentSlot {
+    Weapon,
+    Boots,
+    Trousers,
+    Body,
+    Amulet,
+    Head,
+}
+
+impl EquipmentSlot {
+    pub const ALL: [Self; 6] = [
+        Self::Weapon,
+        Self::Boots,
+        Self::Trousers,
+        Self::Body,
+        Self::Amulet,
+        Self::Head,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Weapon => "Weapon",
+            Self::Boots => "Boots",
+            Self::Trousers => "Trousers",
+            Self::Body => "Body",
+            Self::Amulet => "Amulet",
+            Self::Head => "Head",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BattleId(pub u64);
@@ -41,13 +80,15 @@ pub struct HexSlot {
 
 impl HexSlot {
     pub fn is_valid(self) -> bool {
-        self.column < 7 && self.row < 8
+        self.column < ARENA_COLUMNS && self.row < ARENA_ROWS
     }
 
     pub fn center(self) -> Position {
+        let row_spacing = 0.866_025_4;
         Position {
-            x: f32::from(self.column) + f32::from(self.row % 2) * 0.5 - 3.25,
-            z: f32::from(self.row) * 0.866_025_4 - 3.031_089,
+            x: f32::from(self.column) + f32::from(self.row % 2) * 0.5
+                - (f32::from(ARENA_COLUMNS - 1) * 0.5 + 0.25),
+            z: f32::from(self.row) * row_spacing - f32::from(ARENA_ROWS - 1) * 0.5 * row_spacing,
         }
     }
 }
@@ -97,14 +138,14 @@ pub struct BattleSpec {
     pub enemies: Vec<(CombatantSpec, HexSlot)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     Victory,
     Defeat,
     Draw,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BattleSummary {
     pub id: BattleId,
     pub encounter: EncounterId,
@@ -113,11 +154,17 @@ pub struct BattleSummary {
     pub elapsed_ticks: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewardBreakdown {
     pub kill_wrath: u64,
     pub victory_wrath: u64,
     pub total_wrath: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleReport {
+    pub summary: BattleSummary,
+    pub reward: RewardBreakdown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,8 +176,9 @@ pub enum DomainError {
     EmptyFormation,
     UnknownItem,
     InsufficientWrath,
+    AlreadyRecruited,
     InvalidRecipient,
-    EquipmentFull,
+    InvalidEquipmentSlot,
     UnknownEncounter,
     EncounterLocked,
     InvalidBattle,

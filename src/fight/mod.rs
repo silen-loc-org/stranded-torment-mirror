@@ -126,10 +126,9 @@ impl FightEngine {
             || spec.enemies.is_empty()
             || spec.enemies.len() > 4
             || spec.allies.iter().any(|unit| unit.team != Team::Allies)
-            || spec
-                .enemies
-                .iter()
-                .any(|(unit, slot)| unit.team != Team::Torment || !slot.is_valid() || slot.row >= 4)
+            || spec.enemies.iter().any(|(unit, slot)| {
+                unit.team != Team::Torment || !slot.is_valid() || slot.row >= ALLY_FIRST_ROW
+            })
         {
             return Err(DomainError::InvalidBattle);
         }
@@ -172,7 +171,7 @@ impl FightEngine {
             FightCommand::Place { unit, slot } => {
                 let index = self.ally_index(unit)?;
                 if !slot.is_valid()
-                    || slot.row < 4
+                    || slot.row < ALLY_FIRST_ROW
                     || self
                         .units
                         .iter()

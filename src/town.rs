@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{self, AISLINN, FIRST_ENCOUNTER, GODDESSES};
+use crate::catalog::{self, FIRST_ENCOUNTER, GODDESSES};
 use crate::domain::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,45 +25,92 @@ pub struct Campaign {
     pub next_battle_id: BattleId,
     pub next_item_id: ItemInstanceId,
     pub last_settled: Option<BattleId>,
+    pub battle_reports: Vec<BattleReport>,
 }
 
 impl Campaign {
     pub fn validate(&self) -> Result<(), DomainError> {
-        if self.starting_heroine != AISLINN
+        if !catalog::is_heroine(self.starting_heroine)
+            || self.roster.first() != Some(&self.starting_heroine)
+            || self.roster.len() > catalog::HEROINE_IDS.len()
+            || self
+                .roster
+                .iter()
+                .any(|heroine| !catalog::is_heroine(*heroine))
+            || self
+                .roster
+                .iter()
+                .enumerate()
+                .any(|(index, heroine)| self.roster[..index].contains(heroine))
             || !GODDESSES.contains(&self.goddess)
-            || self.roster != [AISLINN]
             || catalog::encounter(self.highest_unlocked).is_err()
             || self.next_battle_id.0 == 0
             || self.next_item_id.0 == 0
+            || self.battle_reports.len() > MAX_BATTLE_REPORTS
             || self
                 .last_settled
                 .is_some_and(|id| id.0 == 0 || id.0 >= self.next_battle_id.0)
         {
             return Err(DomainError::InvalidCampaign);
         }
-        let mut instances = std::collections::HashSet::new();
-        let mut equipped = Vec::new();
-        for owned in &self.inventory {
-            if owned.instance.0 == 0
-                || owned.instance.0 >= self.next_item_id.0
-                || !instances.insert(owned.instance.0)
-                || catalog::item(owned.item).is_err()
+        let mut previous_report_id = None;
+        for report in &self.battle_reports {
+            let summary = &report.summary;
+            let Ok(enemy_count) = catalog::encounter_enemy_count(summary.encounter) else {
+                return Err(DomainError::InvalidCampaign);
+            };
+            let expected_reward = RewardBreakdown {
+                kill_wrath: u64::from(summary.enemy_kills) * 5,
+                victory_wrath: if summary.outcome == Outcome::Victory {
+                    25
+                } else {
+                    0
+                },
+                total_wrath: u64::from(summary.enemy_kills) * 5
+                    + if summary.outcome == Outcome::Victory {
+                        25
+                    } else {
+                        0
+                    },
+            };
+            if summary.id.0 == 0
+                || summary.id.0 >= self.next_battle_id.0
+                || previous_report_id.is_some_and(|previous| previous <= summary.id.0)
+                || summary.enemy_kills > enemy_count
+                || (summary.outcome == Outcome::Victory && summary.enemy_kills != enemy_count)
+                || summary.elapsed_ticks == 0
+                || summary.elapsed_ticks > crate::fight::MAX_FIGHT_TICKS
+                || report.reward != expected_reward
             {
                 return Err(DomainError::InvalidCampaign);
             }
-            if let Some(character) = owned.equipped_to {
-                if !self.roster.contains(&character)
+            previous_report_id = Some(summary.id.0);
+        }
+        if self
+            .battle_reports
+            .first()
+            .is_some_and(|report| self.last_settled != Some(report.summary.id))
+        {
+            return Err(DomainError::InvalidCampaign);
+        }
+        let mut instances = std::collections::HashSet::new();
+        let mut equipped_slots = std::collections::HashSet::new();
+        for owned in &self.inventory {
+            let Ok(definition) = catalog::item(owned.item) else {
+                return Err(DomainError::InvalidCampaign);
+            };
+            if owned.instance.0 == 0
+                || owned.instance.0 >= self.next_item_id.0
+                || !instances.insert(owned.instance.0)
+            {
+                return Err(DomainError::InvalidCampaign);
+            }
+            if let Some(character) = owned.equipped_to
+                && (!self.roster.contains(&character)
                     || catalog::gender(character) != Some(Gender::Female)
-                    || equipped.contains(&(character, owned.item))
-                    || equipped
-                        .iter()
-                        .filter(|(owner, _)| *owner == character)
-                        .count()
-                        >= 2
-                {
-                    return Err(DomainError::InvalidCampaign);
-                }
-                equipped.push((character, owned.item));
+                    || !equipped_slots.insert((character, definition.slot)))
+            {
+                return Err(DomainError::InvalidCampaign);
             }
         }
         Ok(())
@@ -76,6 +123,9 @@ pub enum TownCommand {
         heroine: CharacterId,
         goddess: GoddessId,
     },
+    Recruit {
+        heroine: CharacterId,
+    },
     EnterDungeon {
         encounter: EncounterId,
     },
@@ -85,6 +135,7 @@ pub enum TownCommand {
     Equip {
         instance: ItemInstanceId,
         character: CharacterId,
+        slot: EquipmentSlot,
     },
     Unequip {
         instance: ItemInstanceId,
@@ -96,6 +147,10 @@ pub enum TownCommand {
 pub enum TownEvent {
     CampaignCreated,
     CampaignRestored,
+    HeroineRecruited {
+        heroine: CharacterId,
+        cost: u64,
+    },
     Purchased {
         instance: ItemInstanceId,
         item: ItemId,
@@ -161,7 +216,7 @@ impl TownEngine {
                 if self.campaign.is_some() {
                     return Err(DomainError::WrongPhase);
                 }
-                if heroine != AISLINN || !GODDESSES.contains(&goddess) {
+                if !catalog::is_heroine(heroine) || !GODDESSES.contains(&goddess) {
                     return Err(DomainError::InvalidChoice);
                 }
                 (
@@ -175,8 +230,28 @@ impl TownEngine {
                         next_battle_id: BattleId(1),
                         next_item_id: ItemInstanceId(1),
                         last_settled: None,
+                        battle_reports: Vec::new(),
                     },
                     TownEvent::CampaignCreated,
+                )
+            }
+            TownCommand::Recruit { heroine } => {
+                let definition = catalog::heroine_definition(heroine)?;
+                let mut campaign = self.current()?.clone();
+                if campaign.roster.contains(&heroine) {
+                    return Err(DomainError::AlreadyRecruited);
+                }
+                campaign.wrath = campaign
+                    .wrath
+                    .checked_sub(definition.recruitment_cost)
+                    .ok_or(DomainError::InsufficientWrath)?;
+                campaign.roster.push(heroine);
+                (
+                    campaign,
+                    TownEvent::HeroineRecruited {
+                        heroine,
+                        cost: definition.recruitment_cost,
+                    },
                 )
             }
             TownCommand::EnterDungeon { encounter } => {
@@ -214,6 +289,7 @@ impl TownEngine {
             TownCommand::Equip {
                 instance,
                 character,
+                slot,
             } => {
                 let mut campaign = self.current()?.clone();
                 if !campaign.roster.contains(&character)
@@ -227,15 +303,17 @@ impl TownEngine {
                     .position(|owned| owned.instance == instance)
                     .ok_or(DomainError::UnknownItem)?;
                 let item = campaign.inventory[index].item;
-                let equipped: Vec<_> = campaign
-                    .inventory
-                    .iter()
-                    .filter(|owned| {
-                        owned.instance != instance && owned.equipped_to == Some(character)
-                    })
-                    .collect();
-                if equipped.len() >= 2 || equipped.iter().any(|owned| owned.item == item) {
-                    return Err(DomainError::EquipmentFull);
+                let definition = catalog::item(item)?;
+                if definition.slot != slot {
+                    return Err(DomainError::InvalidEquipmentSlot);
+                }
+                for owned in &mut campaign.inventory {
+                    if owned.instance != instance
+                        && owned.equipped_to == Some(character)
+                        && catalog::item(owned.item).is_ok_and(|existing| existing.slot == slot)
+                    {
+                        owned.equipped_to = None;
+                    }
                 }
                 campaign.inventory[index].equipped_to = Some(character);
                 (campaign, TownEvent::EquipmentChanged { instance })
@@ -282,6 +360,14 @@ impl TownEngine {
                     .checked_add(reward.total_wrath)
                     .ok_or(DomainError::Overflow)?;
                 campaign.last_settled = Some(summary.id);
+                campaign.battle_reports.insert(
+                    0,
+                    BattleReport {
+                        summary: summary.clone(),
+                        reward,
+                    },
+                );
+                campaign.battle_reports.truncate(MAX_BATTLE_REPORTS);
                 if summary.outcome == Outcome::Victory {
                     let next = (summary.encounter.0 + 1).min(catalog::ENCOUNTERS.len() as u32);
                     campaign.highest_unlocked = EncounterId(campaign.highest_unlocked.0.max(next));
@@ -301,7 +387,7 @@ impl TownEngine {
     }
 
     fn loadout(&self, id: BattleId, encounter: EncounterId) -> Result<BattleSpec, DomainError> {
-        let mut spec = catalog::battle_spec(id, encounter)?;
+        let mut spec = catalog::battle_spec(id, encounter, &self.current()?.roster)?;
         for unit in &mut spec.allies {
             for owned in self
                 .current()?

@@ -2,6 +2,7 @@
 
 mod input;
 mod scene;
+mod town_scene;
 mod ui;
 
 use bevy::prelude::*;
@@ -17,16 +18,30 @@ struct GameResource(Game<FileCampaignStore>);
 #[derive(Resource, Default)]
 struct InputQueue(Vec<AppCommand>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DragSource {
+    Bench,
+    Arena,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DragState {
+    pub(super) unit: UnitId,
+    pub(super) source: DragSource,
+}
+
 #[derive(Resource, Default)]
 struct ViewState {
     selected: Option<UnitId>,
+    inventory_heroine: Option<crate::domain::CharacterId>,
+    dragging: Option<DragState>,
     now: f64,
     attack_until: std::collections::BTreeMap<UnitId, f64>,
     damage_until: std::collections::BTreeMap<UnitId, f64>,
 }
 
-pub fn run() -> Result<(), SaveError> {
-    let game = Game::load(FileCampaignStore::from_environment()?)?;
+pub fn run(store: FileCampaignStore) -> Result<(), SaveError> {
+    let game = Game::load(store)?;
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -50,6 +65,7 @@ pub fn run() -> Result<(), SaveError> {
                 apply_input,
                 scene::sync,
                 ui::sync,
+                ui::inventory_tooltips,
             )
                 .chain(),
         )
@@ -84,6 +100,7 @@ fn apply_input(
     }
     if previous_mode != game.0.snapshot().mode {
         selection.selected = None;
+        selection.dragging = None;
         selection.attack_until.clear();
         selection.damage_until.clear();
     }
