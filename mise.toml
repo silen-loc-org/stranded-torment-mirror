@@ -9,10 +9,10 @@ watchexec = "2.7.0"
 run = 'cargo run'
 
 [tasks.verify]
-run = ['cargo fmt --check', 'cargo clippy --all-targets', 'cargo nextest run']
+run = ['cargo fmt --check', 'cargo clippy --all-targets -- -D warnings', 'cargo nextest run --no-default-features']
 
 [tasks.test]
-run = 'cargo nextest run'
+run = 'cargo nextest run --no-default-features'
 
 [tasks.fmt]
 run = ['cargo fmt', 'cargo clippy --fix --all-targets --allow-dirty']
