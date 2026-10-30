@@ -1,21 +1,10 @@
 [tools]
-rust = { version = "1.99" }
-"cargo-binstall" = "latest"
-"cargo:cargo-nextest" = "latest"
-"cargo:cargo-watch" = "latest"
-watchexec = "2.7.0"
+bun = "1.4.4"
 
-[tasks.run]
-run = 'cargo run'
+[env]
+HOST = "127.0.0.1"
+PORT = "8080"
 
-[tasks.verify]
-run = ['cargo fmt --check', 'cargo clippy --all-targets -- -D warnings', 'cargo nextest run --no-default-features']
-
-[tasks.test]
-run = 'cargo nextest run --no-default-features'
-
-[tasks.fmt]
-run = ['cargo fmt', 'cargo clippy --fix --all-targets --allow-dirty']
-
-[tasks.watch]
-run = 'watchexec --exts rs,css,js -r cargo run'
+[tasks.dev]
+description = "Serve the game for development"
+run = "bun run serve"

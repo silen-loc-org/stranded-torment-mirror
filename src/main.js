@@ -1,0 +1,577 @@
+// Application shell: session flow, DOM overlay UI, and input wiring.
+
+import { CHARACTERS, HEROINE_IDS } from './catalog.js';
+import { sameHex } from './hex.js';
+import { Session } from './session.js';
+import { BattleView } from './view.js';
+
+const canvas = document.querySelector('#scene');
+const ui = {
+  topbar: document.querySelector('#topbar'),
+  encounterName: document.querySelector('#encounter-name'),
+  roundChip: document.querySelector('#round-chip'),
+  turnOrder: document.querySelector('#turn-order'),
+  chronicle: document.querySelector('#chronicle'),
+  log: document.querySelector('#log'),
+  handPanel: document.querySelector('#hand-panel'),
+  heroStrip: document.querySelector('#hero-strip'),
+  hand: document.querySelector('#hand'),
+  endTurn: document.querySelector('#end-turn'),
+  cancelTarget: document.querySelector('#cancel-target'),
+  toast: document.querySelector('#toast'),
+  menu: document.querySelector('#menu'),
+  result: document.querySelector('#result'),
+};
+
+const session = new Session((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+const view = new BattleView(canvas);
+
+const state = {
+  selectedCard: null,
+  hover: null,
+  enemyWait: 0,
+  key: null,
+  toastTimer: null,
+};
+
+const ROMAN = ['I', 'II', 'III'];
+const OUTCOME_TEXT = {
+  victory: 'The Torment breaks before you. The road ahead is yours.',
+  defeat: 'The mist closes over the fallen. The Torment endures — for now.',
+  draw: 'Neither side yields. The Torment withdraws into the dark.',
+};
+
+// Debug handle for the browser console and automated smoke checks.
+window.torment = { session, view, state };
+
+const escapeHtml = (value) =>
+  String(value).replace(
+    /[&<>"']/g,
+    (character) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
+  );
+
+async function boot() {
+  updateUi(true);
+  await view.load();
+  updateUi(true);
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- UI drawing
+
+function render(snapshot) {
+  const hasBattle = Boolean(snapshot.battle);
+  ui.topbar.classList.toggle('hidden', !hasBattle);
+  ui.chronicle.classList.toggle('hidden', !hasBattle);
+  ui.handPanel.classList.toggle('hidden', !hasBattle || snapshot.screen === 'result');
+  ui.menu.classList.toggle('hidden', snapshot.screen !== 'menu');
+  ui.result.classList.toggle('hidden', snapshot.screen !== 'result');
+
+  if (snapshot.screen === 'menu') {
+    renderMenu(snapshot);
+  }
+  if (hasBattle) {
+    renderHud(snapshot);
+  }
+  if (snapshot.screen === 'result') {
+    renderResult(snapshot);
+  }
+}
+
+function renderMenu(snapshot) {
+  const heroines = HEROINE_IDS.map((id) => {
+    const character = CHARACTERS[id];
+    return `
+      <article class="heroine">
+        <div class="portrait"><img src="${character.portrait}" alt="" /></div>
+        <h3>${character.name}</h3>
+        <span class="role">${character.title}</span>
+        <p>${character.blurb}</p>
+        <div class="stats">
+          <span>${character.health} HP</span>
+          <span>${character.damage} DMG</span>
+          <span>${character.movement} MOVE</span>
+          <span>${character.range} RANGE</span>
+          <span>INIT ${character.initiative}</span>
+        </div>
+      </article>`;
+  }).join('');
+
+  const encounters = snapshot.encounters
+    .map((encounter) => {
+      const locked = encounter.index >= snapshot.unlocked;
+      return `
+        <button class="encounter" type="button" data-encounter="${encounter.index}" ${locked ? 'disabled' : ''}>
+          <span class="encounter-index">${ROMAN[encounter.index]}</span>
+          <span class="encounter-body">
+            <strong>${encounter.name}</strong>
+            <small>${locked ? 'Sealed until the previous battle is won.' : encounter.subtitle}</small>
+          </span>
+          <span class="encounter-meta">${encounter.enemies} foes</span>
+        </button>`;
+    })
+    .join('');
+
+  ui.menu.innerHTML = `
+    <div class="menu-frame">
+      <p class="eyebrow">A hex tactics battle</p>
+      <h1>Torment</h1>
+      <p class="lede">
+        Three heroines stand against the Torment. Fight in initiative order across a hex
+        battlefield, spend movement to close the gap, and play ability cards for the one action
+        each heroine gets per turn.
+      </p>
+      <div class="heroines">${heroines}</div>
+      <div class="encounters">${encounters}</div>
+      <details class="rules">
+        <summary>How to fight</summary>
+        <ul>
+          <li><b>Initiative.</b> Units act once per round, fastest first. The turn order is shown at the top.</li>
+          <li><b>Move.</b> Green hexes are reachable with the active heroine's remaining movement. Click one to move; movement does not end the turn.</li>
+          <li><b>Act.</b> Red hexes hold enemies in attack range. Click one for a basic attack, or click a card to play an ability. Attacking or playing a card ends the turn.</li>
+          <li><b>Cards.</b> Each heroine owns five ability cards. You start with three in hand and draw one at the start of each of her turns. Cards cost fervor: +2 at the start of her turn, maximum 6.</li>
+          <li><b>Cards with a target.</b> Click the card, then click a highlighted hex. Press <b>Esc</b> or right-click to cancel. Self-only cards play immediately.</li>
+          <li><b>Retaliation.</b> A surviving defender strikes back once per round for half its damage.</li>
+          <li><b>Winning.</b> Break every Torment unit. If every heroine falls, the encounter is lost. After 20 rounds the battle is a draw.</li>
+          <li><b>Keys.</b> <b>1–6</b> pick a card, <b>Space</b> ends the turn, <b>Esc</b> cancels aiming.</li>
+        </ul>
+      </details>
+    </div>`;
+
+  ui.menu.querySelectorAll('[data-encounter]').forEach((button) => {
+    button.addEventListener('click', () => startEncounter(Number(button.dataset.encounter)));
+  });
+}
+
+function renderHud(snapshot) {
+  const battle = snapshot.battle;
+  ui.encounterName.textContent = battle.name;
+  ui.roundChip.textContent = `Round ${battle.round}`;
+
+  const nameCounts = new Map();
+  for (const entry of battle.turnOrder) {
+    nameCounts.set(entry.name, (nameCounts.get(entry.name) ?? 0) + 1);
+  }
+  const ordinals = new Map();
+  ui.turnOrder.innerHTML = battle.turnOrder
+    .map((entry) => {
+      const ordinal = (ordinals.get(entry.name) ?? 0) + 1;
+      ordinals.set(entry.name, ordinal);
+      const label = nameCounts.get(entry.name) > 1 ? `${entry.name} ${ordinal}` : entry.name;
+      const classes = [
+        entry.id === battle.current ? 'current' : '',
+        entry.health <= 0 ? 'dead' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `<li class="${classes}" title="${escapeHtml(label)}">
+        <span class="who">${escapeHtml(label)}</span>
+        <span class="initiative">${entry.initiative}</span>
+      </li>`;
+    })
+    .join('');
+
+  ui.log.innerHTML = battle.log
+    .map(
+      (line, index) =>
+        `<li class="${index === battle.log.length - 1 ? 'latest' : ''}">${escapeHtml(line)}</li>`,
+    )
+    .join('');
+
+  renderHeroStrip(battle);
+  renderHand(battle);
+
+  ui.endTurn.disabled = !battle.isPlayerTurn;
+  ui.cancelTarget.classList.toggle('hidden', state.selectedCard === null);
+  const hint = document.querySelector('#hint');
+  if (hint) {
+    hint.textContent = !battle.isPlayerTurn
+      ? 'The Torment is acting…'
+      : state.selectedCard !== null
+        ? 'Click a highlighted hex to resolve the card · Esc cancels'
+        : 'Green: move · Red: attack · Click a card to aim';
+  }
+}
+
+function renderHeroStrip(battle) {
+  const unit = battle.units.find((candidate) => candidate.id === battle.current);
+  if (!unit) {
+    ui.heroStrip.innerHTML = '';
+    return;
+  }
+
+  if (unit.team !== 'allies') {
+    ui.heroStrip.innerHTML = `
+      <div class="enemy-turn">${escapeHtml(unit.name)} · ${escapeHtml(unit.title)} acts</div>`;
+    return;
+  }
+
+  const character = CHARACTERS[unit.character];
+  const statuses = [];
+  if (unit.wardRounds > 0) statuses.push(`<span class="status ward">Ward ${unit.ward}</span>`);
+  if (unit.poisonRounds > 0) statuses.push(`<span class="status poison">Poison ${unit.poison}</span>`);
+  if (unit.markedRounds > 0) statuses.push(`<span class="status marked">Marked +${unit.marked}</span>`);
+  if (unit.rooted > 0) statuses.push(`<span class="status rooted">Rooted</span>`);
+
+  const pips = Array.from({ length: battle.maxFervor }, (_, index) => {
+    return `<span class="pip ${index < unit.fervor ? 'filled' : ''}"></span>`;
+  }).join('');
+
+  ui.heroStrip.innerHTML = `
+    <div class="hero-portrait"><img src="${character.portrait}" alt="" /></div>
+    <div class="hero-details">
+      <h2>${escapeHtml(unit.name)}<span>${escapeHtml(unit.title)}</span></h2>
+      <div class="hero-stats">
+        <span>HP <b>${unit.health}/${unit.maxHealth}</b></span>
+        <span>Move <b>${unit.movementLeft}/${unit.movement}</b></span>
+        <span>Range <b>${unit.range}</b></span>
+        <span>Damage <b>${unit.damage}</b></span>
+        <span>Armour <b>${unit.armor}</b></span>
+      </div>
+    </div>
+    <div class="fervor"><span class="fervor-label">Fervor</span>${pips}</div>
+    <div class="status-list">${statuses.join('')}</div>`;
+}
+
+function renderHand(battle) {
+  if (!battle.isPlayerTurn) {
+    ui.hand.innerHTML = '';
+    return;
+  }
+  if (battle.hand.length === 0) {
+    ui.hand.innerHTML = '<p class="lede">No cards in hand. End the turn to draw again.</p>';
+    return;
+  }
+  ui.hand.innerHTML = battle.hand
+    .map((card) => {
+      const selected = state.selectedCard === card.index ? 'selected' : '';
+      return `
+        <button class="card ${selected}" type="button" data-card="${card.index}"
+          title="${escapeHtml(card.text)}"
+          ${card.playable ? '' : 'disabled'}>
+          <span class="card-cost">${card.cost}</span>
+          <span class="card-art"><img src="${card.icon}" alt="" /></span>
+          <span class="card-name">${escapeHtml(card.name)}</span>
+          <span class="card-text">${escapeHtml(card.text)}</span>
+        </button>`;
+    })
+    .join('');
+
+  ui.hand.querySelectorAll('[data-card]').forEach((button) => {
+    button.addEventListener('click', () => chooseCard(Number(button.dataset.card)));
+  });
+}
+
+function renderResult(snapshot) {
+  const outcome = snapshot.outcome ?? 'draw';
+  const battle = snapshot.battle;
+  const won = outcome === 'victory';
+  const nextAvailable = won && snapshot.encounterIndex + 1 < snapshot.unlocked;
+  const defeated = battle
+    ? battle.units.filter((unit) => unit.team === 'torment' && unit.health <= 0).length
+    : 0;
+  const survivors = battle
+    ? battle.units.filter((unit) => unit.team === 'allies' && unit.health > 0).length
+    : 0;
+
+  ui.result.innerHTML = `
+    <div class="result-card ${outcome}">
+      <p class="eyebrow">${battle ? escapeHtml(battle.name) : ''}</p>
+      <h2>${won ? 'Victory' : outcome === 'defeat' ? 'Defeat' : 'Draw'}</h2>
+      <p>${OUTCOME_TEXT[outcome] ?? ''}</p>
+      <div class="tally">
+        <div><b>${battle?.round ?? '—'}</b><span>Rounds</span></div>
+        <div><b>${defeated}</b><span>Torment broken</span></div>
+        <div><b>${survivors}</b><span>Heroines standing</span></div>
+      </div>
+      <div class="result-actions">
+        ${nextAvailable ? '<button class="btn primary" type="button" data-action="next">Next encounter</button>' : ''}
+        <button class="btn ${!won ? 'primary' : ''}" type="button" data-action="retry">Fight again</button>
+        <button class="btn ${won && !nextAvailable ? 'primary' : nextAvailable ? 'ghost' : ''}" type="button" data-action="menu">Return to camp</button>
+      </div>
+    </div>`;
+
+  ui.result.querySelectorAll('[data-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const action = button.dataset.action;
+      if (action === 'next') transition({ type: 'continue' });
+      else if (action === 'retry') transition({ type: 'retry' });
+      else transition({ type: 'menu' });
+    });
+  });
+}
+
+// ------------------------------------------------------------------ commands
+
+function updateUi(force = false) {
+  const snapshot = session.snapshot();
+  const key = [
+    snapshot.screen,
+    snapshot.serial,
+    snapshot.battle?.version ?? 0,
+    state.selectedCard,
+    snapshot.unlocked,
+    snapshot.outcome,
+  ].join('|');
+  if (!force && key === state.key) return;
+  state.key = key;
+  render(snapshot);
+  updateCursor();
+}
+
+function drainEvents() {
+  for (const event of session.drainEvents()) {
+    view.handleEvent(event);
+    if (event.type === 'damage') floatText(event.unit, `−${event.amount}`, 'damage');
+    if (event.type === 'heal') floatText(event.unit, `+${event.amount}`, 'heal');
+  }
+}
+
+function floatText(unitId, text, kind) {
+  const unit = session.snapshot().battle?.units.find((candidate) => candidate.id === unitId);
+  if (!unit) return;
+  const point = view.project(unit.hex, 1.25);
+  const element = document.createElement('div');
+  element.className = `float ${kind}`;
+  element.textContent = text;
+  element.style.left = `${point.x}px`;
+  element.style.top = `${point.y}px`;
+  document.body.appendChild(element);
+  window.setTimeout(() => element.remove(), 980);
+}
+
+function showToast(message) {
+  ui.toast.textContent = message;
+  ui.toast.classList.add('show');
+  window.clearTimeout(state.toastTimer);
+  state.toastTimer = window.setTimeout(() => ui.toast.classList.remove('show'), 2400);
+}
+
+function startEncounter(index) {
+  try {
+    session.receive({ type: 'start', index });
+    beginBattle();
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+function beginBattle() {
+  state.selectedCard = null;
+  state.hover = null;
+  state.enemyWait = 0.7;
+  view.resetBattle(session.serial);
+  drainEvents();
+  updateUi(true);
+}
+
+function transition(command) {
+  try {
+    session.receive(command);
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
+  state.selectedCard = null;
+  state.hover = null;
+  state.enemyWait = 0.7;
+  if (session.battle) view.resetBattle(session.serial);
+  drainEvents();
+  updateUi(true);
+}
+
+function battleCommand(command) {
+  try {
+    session.receive({ type: 'battle', command });
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
+  state.selectedCard = null;
+  drainEvents();
+  if (session.needsEnemyTurn()) state.enemyWait = 0.7;
+  updateUi(true);
+}
+
+function chooseCard(index) {
+  const snapshot = session.snapshot();
+  const battle = snapshot.battle;
+  if (!battle || !battle.isPlayerTurn) return;
+  const card = battle.hand.find((candidate) => candidate.index === index);
+  if (!card) return;
+  if (!card.playable) {
+    showToast('No fervor or no legal target for that card.');
+    return;
+  }
+  if (!card.needsTarget) {
+    battleCommand({ type: 'playCard', handIndex: index, target: null });
+    return;
+  }
+  state.selectedCard = state.selectedCard === index ? null : index;
+  updateUi();
+}
+
+function endTurn() {
+  const snapshot = session.snapshot();
+  if (!snapshot.battle?.isPlayerTurn) return;
+  battleCommand({ type: 'endTurn' });
+}
+
+function updateCursor() {
+  const snapshot = session.snapshot();
+  const battle = snapshot.battle;
+  if (!battle?.isPlayerTurn || !state.hover) {
+    canvas.style.cursor = 'default';
+    return;
+  }
+  let actionable = false;
+  if (state.selectedCard !== null) {
+    actionable = battle.cardTargets(state.selectedCard).some((cell) => sameHex(cell, state.hover));
+  } else {
+    const unit = battle.unitAt(state.hover);
+    actionable =
+      (unit && unit.team !== 'allies' && snapshot.battle.attackable.includes(unit.id)) ||
+      snapshot.battle.reachable.some((cell) => sameHex(cell, state.hover));
+  }
+  canvas.style.cursor = actionable ? 'pointer' : 'default';
+}
+
+// -------------------------------------------------------------------- input
+
+ui.endTurn.addEventListener('click', endTurn);
+ui.cancelTarget.addEventListener('click', () => {
+  state.selectedCard = null;
+  updateUi();
+});
+
+canvas.addEventListener('pointermove', (event) => {
+  const snapshot = session.snapshot();
+  state.hover = snapshot.screen === 'battle' ? view.pickHex(event.clientX, event.clientY) : null;
+  updateCursor();
+});
+
+canvas.addEventListener('pointerleave', () => {
+  state.hover = null;
+  updateCursor();
+});
+
+ui.handPanel.addEventListener('pointerenter', () => {
+  state.hover = null;
+  updateCursor();
+});
+
+canvas.addEventListener('click', (event) => {
+  const snapshot = session.snapshot();
+  const battle = session.battle;
+  if (snapshot.screen !== 'battle' || !battle || !battle.isPlayerTurn()) return;
+
+  const cell = view.pickHex(event.clientX, event.clientY);
+  if (!cell) {
+    state.selectedCard = null;
+    updateUi();
+    return;
+  }
+
+  if (state.selectedCard !== null) {
+    const targets = battle.cardTargets(state.selectedCard);
+    if (!targets.some((target) => sameHex(target, cell))) {
+      state.selectedCard = null;
+      updateUi();
+      return;
+    }
+    battleCommand({ type: 'playCard', handIndex: state.selectedCard, target: cell });
+    return;
+  }
+
+  const targetUnit = battle.unitAt(cell);
+  if (
+    targetUnit &&
+    targetUnit.team !== 'allies' &&
+    snapshot.battle.attackable.includes(targetUnit.id)
+  ) {
+    battleCommand({ type: 'attack', target: targetUnit.id });
+    return;
+  }
+
+  if (snapshot.battle.reachable.some((reachable) => sameHex(reachable, cell))) {
+    battleCommand({ type: 'move', to: cell });
+    return;
+  }
+
+  state.selectedCard = null;
+  updateUi();
+});
+
+canvas.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  state.selectedCard = null;
+  updateUi();
+});
+
+window.addEventListener('keydown', (event) => {
+  const snapshot = session.snapshot();
+  if (snapshot.screen === 'result') {
+    if (event.code === 'Space' || event.code === 'Enter') {
+      event.preventDefault();
+      const won = snapshot.outcome === 'victory';
+      const nextAvailable = won && snapshot.encounterIndex + 1 < snapshot.unlocked;
+      if (nextAvailable) transition({ type: 'continue' });
+      else if (won) transition({ type: 'menu' });
+      else transition({ type: 'retry' });
+    } else if (event.code === 'KeyR') {
+      transition({ type: 'retry' });
+    } else if (event.code === 'Escape') {
+      transition({ type: 'menu' });
+    }
+    return;
+  }
+  if (snapshot.screen !== 'battle') return;
+  if (event.code === 'Space') {
+    event.preventDefault();
+    endTurn();
+    return;
+  }
+  if (event.code === 'Escape') {
+    state.selectedCard = null;
+    updateUi();
+    return;
+  }
+  const digit = Number(event.key);
+  if (Number.isInteger(digit) && digit >= 1 && digit <= 6) {
+    chooseCard(digit - 1);
+  }
+});
+
+// --------------------------------------------------------------------- loop
+
+function frame(now) {
+  const delta = Math.min(0.05, (now - frame.last) / 1000 || 0);
+  frame.last = now;
+
+  if (session.screen === 'battle' && session.needsEnemyTurn()) {
+    state.enemyWait -= delta;
+    if (state.enemyWait <= 0) {
+      state.enemyWait = 0.7;
+      session.enemyAct();
+      drainEvents();
+      updateUi(true);
+    }
+  }
+
+  const snapshot = session.snapshot();
+  const cardTargets =
+    state.selectedCard !== null && session.battle
+      ? session.battle.cardTargets(state.selectedCard)
+      : [];
+
+  view.setHover(state.hover);
+  view.setTargets(cardTargets);
+  view.update(delta, snapshot, { selectedCard: state.selectedCard, hover: state.hover });
+  view.render();
+  updateUi();
+  requestAnimationFrame(frame);
+}
+frame.last = performance.now();
+
+boot();
