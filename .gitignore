@@ -1,16 +1,4 @@
+node_modules/
+.DS_Store
 /target
-/docs/plans
-
-
-# Added by cargo
-#
-# already existing elements were commented out
-
-#/target
-
-
-# Added by cargo
-#
-# already existing elements were commented out
-
-#/target
+/dist

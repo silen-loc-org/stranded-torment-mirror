@@ -1,0 +1,19 @@
+// Asset locations shared by the renderer and the bundle recipe.
+
+export const MODEL_DIR = 'assets/castle_objects/Models/GLB format/';
+
+export const MODEL_FILES = {
+  wall: 'wall-fortified.glb',
+  gate: 'wall-fortified-gate.glb',
+  towerBase: 'tower-base.glb',
+  tower: 'tower.glb',
+  towerTop: 'tower-top.glb',
+  tree: 'tree-large.glb',
+  shrub: 'tree-shrub.glb',
+  crate: 'detail-crate.glb',
+  barrel: 'barrels.glb',
+};
+
+export const GROUND_TEXTURE = 'assets/textures_fantasy/floor_stone.png';
+
+export const CASTLE_TEXTURE_DIR = 'assets/castle_objects/Models/GLB format/Textures';

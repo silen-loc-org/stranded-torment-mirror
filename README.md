@@ -1,88 +1,161 @@
 # Torment
 
-Female heroines stand together against the Torment, a dark force embodying misogyny and hatred of women. The game is a persistent fantasy auto-battler prototype: choose a heroine, build a company in Town, arrange the party, then watch an automatic fight on a tilted 3D battlefield.
+A turn-based hex tactics battle with ability cards, rendered with Three.js.
 
-## Campaign
+Three heroines — Aislinn the Dreamweaver, Finella the Assassin, and Atlanta the
+Huntress — stand against the Torment. Fights borrow the shape of a Heroes of
+Might & Magic battlefield rather than an auto-battler: units act in initiative
+order, movement and attacks share a turn, and each heroine's abilities are cards
+drawn from her own deck.
 
-At the beginning, choose one starting heroine and a placeholder goddess:
+## Run it
 
-- **Aislinn** — ranged
-- **Finella** — melee
-- **Atlanta** — ranged
-
-Your chosen heroine is the only member of the initial campaign roster. Recruit the other heroines at Town's Recruitment Hall for **30 Wrath each**. Recruitment is permanent for that campaign. Buy gear at the Marketplace, then equip it from the dedicated Inventory screen.
-
-Town is a fixed-camera 3D square with a dungeon entrance, Recruitment Hall, Marketplace, and Library. The Marketplace is a separate 3D view with placeholder stalls; Inventory is a separate screen for browsing owned gear and managing heroine loadouts. The Library stores the latest **100** settled campaign battle reports, newest first. Victory, defeat, and draw reports include the verified kill count, time, and Wrath breakdown. Results are not shown as an automatic Town popup.
-
-Wrath is shown at the top right during campaign play. Battles use a **9×10 hex arena**. During placement, available heroines wait on a bench along the bottom; drag one onto a friendly hex to deploy her, drag a deployed heroine to a different friendly hex to reposition, or drag her back to the bench. Combat is automatic after it starts. Every kill earns 5 Wrath; victory adds 25 more. Losses and draws do not remove previously earned Wrath, recruits, equipment, or unlocked encounters.
-
-The three defined encounters unlock in order on victory; unlocked encounters can be replayed. Each heroine can equip one item in each of six slots: Weapon, Boots, Trousers, Body, Amulet, and Head. Replacing an occupied slot returns its previous item to inventory.
-
-## Build and run
-
-Use Rust 1.99 (configured in `mise.toml`), a graphical desktop, and a Vulkan-capable graphics driver. The native window supports Linux X11 and Wayland.
+Requires Bun 1.4+ (pinned in `mise.toml`; run `mise install` first). There is no
+build step — Bun only serves the files and runs the tests:
 
 ```sh
-cargo run
+mise run dev
 ```
 
-The first native build compiles Bevy and can take time. Town square scenery uses the bundled castle-object models and textures; characters and several other scenes still use procedural placeholders. No assets are downloaded at runtime.
+The dev host and port live in `mise.toml` under `[env]`:
 
-### Local pre-recruited test campaign
+```toml
+[env]
+HOST = "127.0.0.1"
+PORT = "8080"
+```
 
-To test a two-heroine campaign without changing your normal save:
+Open <http://127.0.0.1:8080> (or `http://localhost:8080`). Change `PORT` there if
+the port is taken. Three.js is vendored under `vendor/`, so the game does not
+download anything at runtime. All art comes from the bundled `assets/`
+folder. The browser runs the same ES modules that Bun checks; nothing is bundled
+for play.
+
+## Bundle for deployment
 
 ```sh
-cargo run -- --test-campaign
+bun run bundle
+bun run serve:dist
 ```
 
-The first run seeds `target/test-campaign/` from `tests/fixtures/campaign-with-finella.json`. That campaign starts with Aislinn and has Finella already recruited, plus 100 test-only Wrath. Later runs resume that separate test save. The fixture is not modified, and the test campaign never reads or writes the normal XDG/HOME save. Removing the generated `target/test-campaign/` directory causes it to be seeded again.
+`serve:dist` also honours `HOST` and `PORT` from the mise environment when run
+through `mise exec`; it defaults to `127.0.0.1:8080`.
+
+`bun run bundle` writes a deployable `dist/`:
+
+- `app.js` — one minified ES module with Three.js, GLTFLoader, and the game
+- `index.html` — rewritten with no import map, pointing at `app.js`
+- `styles.css`
+- `assets/` — only the models, textures, portraits, and card icons the game uses
+
+The folder is self-contained; serve it from any static host. `dist/` is
+gitignored and can be rebuilt at any time.
+
+## How a fight works
+
+- **Initiative.** Every living unit acts once per round, ordered by initiative
+  (Finella 10, Atlanta 8, Aislinn 7, Silencer 6, Spitebound 5, Sorrowbrute 4).
+  The turn strip at the top shows the current order.
+- **Movement.** A heroine may move up to her movement value in hexes. Green
+  hexes are reachable; moving does not end the turn. Units block each other.
+- **One action.** After moving, a heroine may either make a basic attack or play
+  an ability card. Attacking or playing a card ends her turn.
+- **Range.** Basic attacks use the heroine's range in hexes (melee 1, Aislinn 3,
+  Atlanta 4). Enemies in range are highlighted in red.
+- **Retaliation.** A defender that survives a melee or ranged attack strikes
+  back once per round for half its damage, if the attacker is within the
+  defender's range.
+- **Fervor and cards.** Each heroine starts a battle with 2 fervor and gains 2 at
+  the start of each of her turns (maximum 6). She draws three cards at the start
+  and one more each turn; played cards go to a discard pile that reshuffles when
+  the deck runs out. Cards cost 1–3 fervor.
+- **Winning.** Break every Torment unit to win. If every heroine falls the
+  encounter is lost. A battle that lasts 20 rounds is a draw.
+
+Damage is reduced by armour and by wards; Hunter's Mark adds bonus damage after
+mitigation; poison ignores armour. Cards can also root, haste, heal, teleport,
+pierce a line of enemies, or splash around a target.
+
+## Heroines and cards
+
+Every heroine owns a fixed five-card deck; the draw order is seeded per battle.
+
+| Heroine | Role | Signature cards |
+| --- | --- | --- |
+| **Aislinn** | Ranged support, range 3 | Mist Lance, Veil of Bran, Dream Snare, Wind Tales, Lullaby |
+| **Finella** | Melee assassin, movement 4 | Crooked Blade, Step Between, Venom Kiss, Widow's Due, Blood for Blood |
+| **Atlanta** | Ranged hunter, range 4 | Piercing Shot, Hunter's Mark, Snare, Volley, Golden Stag |
+
+## Encounters
+
+1. **They Would Silence You** — two Torment scouts.
+2. **Their Hatred Takes Form** — two footmen, two archers, and a Sorrowbrute.
+3. **We Will Not Submit** — two Sorrowbrutes, a Silencer, and two Spitebound.
+
+Encounters unlock in order for the session. Winning one unlocks the next; defeat
+or a draw unlocks nothing. There is no save file yet, so progression lasts until
+the page is reloaded.
 
 ## Controls
 
-- **Starting selection:** choose any heroine and goddess with the on-screen choices. **1 / 2 / 3** are shortcuts for Aislinn with placeholder Goddess I / II / III.
-- **Town:** click a building or use the on-screen controls. **D** enters the highest unlocked encounter.
-- **S:** enter the Marketplace. **I:** open Inventory. **Esc** returns to Town from Marketplace, Inventory, Recruitment Hall, or Library.
-- **Recruitment Hall:** recruit any heroine not already in your company for 30 Wrath.
-- **Placement:** drag a heroine from the bottom bench to friendly ground. Drag a deployed heroine to reposition her or back onto the bench to remove her. Occupied or enemy-side hexes are rejected. **Space** starts the fight.
-- **Combat:** automatic after starting; no player orders. Normal campaign combat cannot be abandoned. Unresolved fights draw after 180 simulated seconds; simultaneous elimination is also a draw.
-- **T in Town:** enter the isolated AI combat test. It uses Aislinn, Finella, and Atlanta, awards no Wrath, and never changes campaign reports or progression. **Esc** can exit test mode.
-- **R:** retry a failed save or recover an available backup on the recovery screen.
+| Input | Action |
+| --- | --- |
+| Click a green hex | Move the active heroine |
+| Click a red hex | Basic attack that enemy |
+| Click a card, then a highlighted hex | Play a targeted ability |
+| Click a self-only card | Play it immediately |
+| `1`–`6` | Pick a card from hand |
+| `Space` | End turn (or advance from the result screen) |
+| `Esc` / right-click | Cancel aiming |
+| `R` on the result screen | Retry the encounter |
 
-## Marketplace goods
+## Layout
 
-| Item | Slot | Cost | Bonus |
-| --- | --- | ---: | --- |
-| Mistbound Charm | Amulet | 20 Wrath | +25 health |
-| Wrathglass Focus | Weapon | 30 Wrath | +4 attack damage |
-| Wayfarer's Wrap | Body | 25 Wrath | +0.3 movement speed |
-| Ashen Greaves | Boots | 25 Wrath | +0.2 movement speed |
-| Duelist's Trousers | Trousers | 25 Wrath | +20 health |
-| Gloam Hood | Head | 30 Wrath | +2 attack damage |
+```
+index.html          screen shell and import map
+styles.css          overlay UI styling
+src/hex.js          hex-grid math (odd-row offset, distance, lines)
+src/catalog.js      heroines, enemies, cards, encounters
+src/battle.js       headless turn-based rules engine and enemy AI
+src/session.js      menu → battle → result flow
+src/view.js         Three.js battlefield, units, highlights, effects
+src/main.js         DOM UI, input, and the animation loop
+src/assets.js       asset paths shared by the view and the bundler
+scripts/serve.js    Bun static file server
+scripts/check.js    Bun build check for every browser module
+scripts/bundle.js   produces the deployable dist/ bundle
+tests/              Bun tests for the grid and rules engine
+vendor/             pinned Three.js module and GLTFLoader addons
+assets/             castle kit, textures, and game icons
+dist/               generated by `bun run bundle`
+```
 
-Purchases are made only at the Marketplace; equipping and unequipping happen only in Inventory. Both are separate saved transactions. Items must be owned and assigned to a heroine in the campaign roster. Failed writes block further changes until the exact pending transaction is retried.
+The rules engine has no renderer dependencies; `bun test` exercises it
+headlessly.
 
-## Saves and recovery
+## Verification
 
-- The normal Linux save is `$XDG_DATA_HOME/torment/campaign.json`, falling back to `$HOME/.local/share/torment/campaign.json`. Relative/empty XDG paths fall back to HOME.
-- Save version 1 campaigns migrate to version 2 without adding recruits or dropping progress. The Library history is empty until new fights are settled.
-- Initial choices, recruitment, battle-ID reservations, settled rewards/reports, purchases, and equipment changes are saved before state is committed. Closing during combat resumes the last committed campaign in Town; active combat is not saved.
-- Writes use a synced temporary file and atomic rename. `campaign.json.bak` retains the preceding valid checkpoint. Only one process can own a campaign directory at a time.
-- Corrupt, unknown-content, or unsupported-version saves are never silently overwritten. Recovery offers a valid backup when possible, or requires explicit start-over confirmation.
-- The test campaign uses a separate save directory under `target/`; it does not alter the normal campaign.
+```sh
+bun test
+bun run check
+```
+
+The tests cover initiative order, movement blocking, attacks and retaliation,
+every card effect, deck reshuffling, victory/defeat, enemy pathing, and session
+progression.
+
+## Assets
+
+- Modular castle objects and textures from the bundled `assets/castle_objects`
+  kit (walls, towers, gate, trees, props).
+- Fantasy ground textures from `assets/textures_fantasy`.
+- Card and portrait icons from `assets/game_icons` (game-icons.net).
+- Three.js r187 is vendored under `vendor/` (MIT; see
+  `vendor/THREE-LICENSE.txt`).
 
 ## Prototype limits
 
-Character models and non-Town destination scenes are still procedural blockouts. The Town square now uses the supplied modular castle-object kit rather than custom-made art. There is no free-roaming Town, goddess blessings, Aislinn's named abilities/Bran companion, or mid-fight resume. Automated behavior tests remain headless and do not drive UI input, hover, or window layout. The Inventory screen uses placeholder icons and has not had a custom art pass.
-
-## Verification without a window
-
-```sh
-cargo test --no-default-features
-cargo check --all-targets
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo clippy --no-default-features --all-targets -- -D warnings
-```
-
-Behavioral tests call the engines, coordinator, and persistence adapter directly, with failure-injecting stores and isolated filesystem directories. They cover all three starting heroines, six-slot equipment and battle bonuses, Marketplace/Inventory command boundaries, the separate pre-recruited test save, report history, migration/recovery, and 20 real win/loss/restart cycles with Aislinn and recruited Finella. The cycles retain the roster, equipment, Wrath, progression, and battle reports. No test initializes Bevy or drives native UI input. `mise run test` selects the same headless engine tests through Nextest.
+Characters are still procedural silhouettes rather than authored models, and
+there is no campaign persistence, town economy, or equipment. The old Rust /
+Bevy game code and its save format were removed; the repository now contains this
+web game plus the original asset library and character notes.

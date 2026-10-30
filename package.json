@@ -1,0 +1,18 @@
+{
+  "name": "torment",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "A turn-based hex tactics battle with ability cards, rendered with Three.js.",
+  "scripts": {
+    "start": "bun run serve",
+    "serve": "bun scripts/serve.js",
+    "serve:dist": "bun scripts/serve.js dist",
+    "bundle": "bun scripts/bundle.js",
+    "test": "bun test",
+    "check": "bun scripts/check.js"
+  },
+  "engines": {
+    "bun": ">=1.4"
+  }
+}

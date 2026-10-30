@@ -1,0 +1,411 @@
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+
+import { Battle, BattleError, FERVOR_MAX } from '../src/battle.js';
+import { battleSpec, cardById } from '../src/catalog.js';
+import { distance as hexDistance, fromKey } from '../src/hex.js';
+import { Session } from '../src/session.js';
+
+function battleWith(allies, enemies, seed = 7) {
+  return new Battle({ encounter: 0, name: 'Test battle', allies, enemies }, seed);
+}
+
+function unitSpec(character, column, row) {
+  return { character, hex: { column, row } };
+}
+
+function duel(heroine, enemy, heroineHex, enemyHex, seed = 7) {
+  return battleWith([unitSpec(heroine, heroineHex.column, heroineHex.row)], [
+    unitSpec(enemy, enemyHex.column, enemyHex.row),
+  ], seed);
+}
+
+function give(battle, cardId) {
+  const unit = battle.currentUnit();
+  unit.hand = [cardId];
+  unit.fervor = FERVOR_MAX;
+  return unit;
+}
+
+function current(battle) {
+  return battle.currentUnit();
+}
+
+function enemyOf(battle) {
+  return battle.units.find((unit) => unit.team === 'torment');
+}
+
+// ------------------------------------------------------------------ dispatch
+
+test('the round order follows initiative, highest first', () => {
+  const battle = battleWith(
+    [
+      unitSpec('aislinn', 2, 8),
+      unitSpec('finella', 4, 8),
+      unitSpec('atlanta', 6, 8),
+    ],
+    [unitSpec('silencer', 4, 1)],
+  );
+  assert.deepEqual(
+    battle.snapshot().turnOrder.map((entry) => entry.name),
+    ['Finella', 'Atlanta', 'Aislinn', 'Silencer'],
+  );
+  assert.equal(current(battle).name, 'Finella');
+  assert.equal(battle.snapshot().round, 1);
+});
+
+test('movement spends points, avoids occupied hexes, and respects the budget', () => {
+  const battle = battleWith(
+    [unitSpec('finella', 4, 8), unitSpec('aislinn', 4, 7)],
+    [unitSpec('silencer', 4, 1)],
+  );
+  const finella = current(battle);
+  const reachable = battle.reachableHexes(finella);
+  const keys = new Set(reachable.map((cell) => `${cell.column},${cell.row}`));
+  assert.ok(keys.has('3,8'));
+  assert.ok(keys.has('4,7') === false, 'an occupied hex is not reachable');
+  assert.ok(keys.has('4,5'), 'four movement points reach four rows down');
+
+  battle.receive({ type: 'move', to: { column: 3, row: 8 } });
+  assert.equal(finella.movementLeft, 3);
+  assert.throws(
+    () => battle.receive({ type: 'move', to: { column: 3, row: 4 } }),
+    BattleError,
+  );
+});
+
+test('a melee attack damages the target and provokes a single retaliation', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  const finella = current(battle);
+  const silencer = enemyOf(battle);
+  const events = battle.receive({ type: 'attack', target: silencer.id });
+
+  assert.equal(silencer.health, 69, '18 damage minus 2 armour');
+  assert.equal(finella.health, 163, 'half of 12 damage minus 4 armour');
+  assert.ok(events.some((event) => event.type === 'retaliate'));
+  assert.equal(current(battle).team, 'torment', 'attacking ends the turn');
+});
+
+test('out-of-range attacks and enemy orders are rejected', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 6 });
+  const silencer = enemyOf(battle);
+  assert.throws(() => battle.receive({ type: 'attack', target: silencer.id }), BattleError);
+  battle.receive({ type: 'endTurn' });
+  assert.equal(current(battle).team, 'torment');
+  assert.throws(
+    () => battle.receive({ type: 'endTurn', unit: silencer.id }),
+    BattleError,
+  );
+  assert.equal(battle.needsEnemyTurn(), true);
+});
+
+test('the player cannot move after ending the turn', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 1 });
+  battle.receive({ type: 'endTurn' });
+  assert.throws(
+    () => battle.receive({ type: 'move', unit: 1, to: { column: 3, row: 8 } }),
+    BattleError,
+  );
+});
+
+// --------------------------------------------------------------------- cards
+
+test('Mist Lance ignores armour and costs one fervor', () => {
+  const battle = duel('aislinn', 'silencer', { column: 2, row: 8 }, { column: 2, row: 5 });
+  const aislinn = give(battle, 'mist-lance');
+  const silencer = enemyOf(battle);
+  const events = battle.receive({ type: 'playCard', handIndex: 0, target: silencer.hex });
+
+  assert.equal(silencer.health, 69);
+  assert.equal(aislinn.fervor, FERVOR_MAX - 1);
+  assert.equal(aislinn.hand.length, 0);
+  assert.equal(aislinn.discard.length, 1);
+  assert.ok(events.some((event) => event.type === 'damage' && event.amount === 16));
+});
+
+test('Veil of Bran wards an ally and dream snare roots and damages', () => {
+  const battle = duel('aislinn', 'silencer', { column: 2, row: 8 }, { column: 2, row: 6 });
+  const aislinn = give(battle, 'veil-of-bran');
+  battle.receive({ type: 'playCard', handIndex: 0, target: aislinn.hex });
+  assert.equal(aislinn.ward, 9);
+  assert.ok(aislinn.wardRounds >= 1);
+
+  const snareBattle = duel('aislinn', 'silencer', { column: 2, row: 8 }, { column: 2, row: 6 });
+  give(snareBattle, 'dream-snare');
+  const silencer = enemyOf(snareBattle);
+  snareBattle.receive({ type: 'playCard', handIndex: 0, target: silencer.hex });
+  assert.equal(silencer.health, 81, '6 damage minus 2 armour');
+  assert.equal(silencer.rooted, 1);
+
+  snareBattle.runEnemyTurn();
+  assert.deepEqual(silencer.hex, { column: 2, row: 6 }, 'a rooted unit cannot advance');
+  assert.equal(silencer.rooted, 0, 'root expires after the rooted turn');
+});
+
+test('poison ticks at the start of the victim turn and ignores armour', () => {
+  const battle = duel('finella', 'brute', { column: 4, row: 8 }, { column: 4, row: 7 });
+  give(battle, 'venom-kiss');
+  const brute = enemyOf(battle);
+  const events = battle.receive({ type: 'playCard', handIndex: 0, target: brute.hex });
+  assert.equal(brute.health, 140, '8 damage minus 4 armour, then a 6-point poison tick');
+  assert.ok(
+    events.some((event) => event.type === 'damage' && event.amount === 6 && event.source === 'poison'),
+  );
+  assert.equal(brute.poison, 6);
+
+  battle.runEnemyTurn();
+  assert.equal(brute.health, 135, 'Finella retaliates for half her damage');
+});
+
+test('Hunter’s Mark increases all damage taken while it lasts', () => {
+  const battle = duel('atlanta', 'silencer', { column: 2, row: 8 }, { column: 2, row: 5 });
+  give(battle, 'hunters-mark');
+  const silencer = enemyOf(battle);
+  battle.receive({ type: 'playCard', handIndex: 0, target: silencer.hex });
+  assert.equal(silencer.marked, 6);
+  battle.damageUnit(silencer, 10);
+  assert.equal(silencer.health, 71, '10 - 2 armour + 6 mark');
+});
+
+test('Step Between teleports without a path', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 1 });
+  const finella = give(battle, 'step-between');
+  battle.receive({ type: 'playCard', handIndex: 0, target: { column: 4, row: 5 } });
+  assert.deepEqual(finella.hex, { column: 4, row: 5 });
+  assert.equal(finella.hand.length, 0);
+});
+
+test('Piercing Shot hits every enemy on the line', () => {
+  const battle = battleWith(
+    [unitSpec('atlanta', 2, 8)],
+    [unitSpec('silencer', 2, 6), unitSpec('silencer', 2, 5)],
+  );
+  give(battle, 'piercing-shot');
+  battle.receive({ type: 'playCard', handIndex: 0, target: { column: 2, row: 5 } });
+  for (const enemy of battle.livingUnits('torment')) {
+    assert.equal(enemy.health, 71, '14 piercing damage ignores armour');
+  }
+});
+
+test('Volley splashes onto enemies beside the target', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 2, 8)],
+    [unitSpec('silencer', 2, 5), unitSpec('silencer', 3, 5)],
+  );
+  give(battle, 'lullaby');
+  battle.receive({ type: 'playCard', handIndex: 0, target: { column: 2, row: 5 } });
+  for (const enemy of battle.livingUnits('torment')) {
+    assert.equal(enemy.health, 75, '12 damage minus 2 armour');
+  }
+});
+
+test("Widow's Due punishes wounded targets", () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  give(battle, 'widows-due');
+  const silencer = enemyOf(battle);
+  silencer.health = 30;
+  battle.receive({ type: 'playCard', handIndex: 0, target: silencer.hex });
+  assert.equal(silencer.health, 2, '30 damage minus 2 armour');
+
+  const healthyBattle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  give(healthyBattle, 'widows-due');
+  const healthy = enemyOf(healthyBattle);
+  healthyBattle.receive({ type: 'playCard', handIndex: 0, target: healthy.hex });
+  assert.equal(healthy.health, 73, '14 damage minus 2 armour');
+});
+
+test('Blood for Blood heals its caster and wards them', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 1 });
+  const finella = give(battle, 'blood-for-blood');
+  finella.health = 100;
+  battle.receive({ type: 'playCard', handIndex: 0 });
+  assert.equal(finella.health, 125);
+  assert.equal(finella.ward, 5);
+});
+
+test('Wind Tales grants movement to an ally at the start of their turn', () => {
+  const battle = battleWith(
+    [unitSpec('finella', 4, 8), unitSpec('aislinn', 2, 8)],
+    [unitSpec('silencer', 4, 1)],
+  );
+  battle.receive({ type: 'endTurn' });
+  assert.equal(current(battle).name, 'Aislinn');
+  const finella = battle.units.find((unit) => unit.name === 'Finella');
+  give(battle, 'wind-tales');
+  battle.receive({ type: 'playCard', handIndex: 0, target: finella.hex });
+  assert.equal(finella.haste, 2);
+
+  battle.runEnemyTurn();
+  assert.equal(current(battle).name, 'Finella');
+  assert.equal(finella.movementLeft, 6, '4 base movement plus 2 from the card');
+});
+
+test('cards cannot be played without fervor or a legal target', () => {
+  const battle = duel('aislinn', 'silencer', { column: 2, row: 8 }, { column: 2, row: 1 });
+  const aislinn = give(battle, 'mist-lance');
+  aislinn.fervor = 0;
+  assert.throws(
+    () => battle.receive({ type: 'playCard', handIndex: 0, target: { column: 2, row: 5 } }),
+    BattleError,
+  );
+  aislinn.fervor = 6;
+  assert.throws(
+    () => battle.receive({ type: 'playCard', handIndex: 0, target: { column: 2, row: 5 } }),
+    BattleError,
+    'range 6 is outside Mist Lance',
+  );
+});
+
+test('the deck reshuffles its discard pile when empty', () => {
+  const battle = duel('aislinn', 'silencer', { column: 2, row: 8 }, { column: 2, row: 1 });
+  const aislinn = current(battle);
+  aislinn.hand = [];
+  aislinn.deck = [];
+  aislinn.discard = ['mist-lance'];
+  battle.drawCards(aislinn, 1);
+  assert.deepEqual(aislinn.hand, ['mist-lance']);
+  assert.equal(aislinn.deck.length, 0);
+  assert.equal(aislinn.discard.length, 0);
+});
+
+test('cardTargets only lists legal targets', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 2, 8)],
+    [unitSpec('silencer', 2, 5), unitSpec('silencer', 2, 1)],
+  );
+  const aislinn = give(battle, 'mist-lance');
+  const targets = battle.cardTargets(0);
+  assert.ok(targets.some((cell) => cell.column === 2 && cell.row === 5));
+  assert.ok(!targets.some((cell) => cell.column === 2 && cell.row === 1));
+  assert.ok(aislinn.fervor >= cardById('mist-lance').cost);
+});
+
+// --------------------------------------------------------------- end of fight
+
+test('victory is declared when the last enemy falls', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  const silencer = enemyOf(battle);
+  silencer.health = 1;
+  battle.receive({ type: 'attack', target: silencer.id });
+  assert.equal(battle.outcome, 'victory');
+  assert.equal(battle.current, null);
+});
+
+test('defeat is declared when the last heroine falls', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  const finella = current(battle);
+  battle.damageUnit(finella, 999);
+  battle.checkOutcome();
+  assert.equal(battle.outcome, 'defeat');
+});
+
+test('an enemy advances toward the nearest heroine and attacks in range', () => {
+  const battle = duel('aislinn', 'brute', { column: 2, row: 8 }, { column: 2, row: 5 });
+  battle.receive({ type: 'endTurn' });
+  assert.equal(battle.needsEnemyTurn(), true);
+  battle.runEnemyTurn();
+  const brute = battle.units.find((unit) => unit.team === 'torment');
+  const aislinn = battle.units.find((unit) => unit.team === 'allies');
+  assert.equal(brute.hex.row, 7, 'two movement points carry the brute to the front row');
+  assert.equal(hexDistance(brute.hex, aislinn.hex), 1);
+  assert.equal(aislinn.health, 132, '20 damage minus 2 armour');
+});
+
+// ------------------------------------------------------------------- session
+
+test('victory unlocks the next encounter and continue starts it', () => {
+  const session = new Session(42);
+  session.start(0);
+  assert.equal(session.screen, 'battle');
+  session.battle.finish('victory');
+  session.settle();
+  assert.equal(session.screen, 'result');
+  assert.equal(session.outcome, 'victory');
+  assert.equal(session.unlocked, 2);
+  assert.equal(session.results.length, 1);
+
+  session.receive({ type: 'continue' });
+  assert.equal(session.screen, 'battle');
+  assert.equal(session.encounterIndex, 1);
+  assert.equal(session.battle.encounter, 1);
+
+  assert.throws(() => session.start(2), /sealed/);
+});
+
+test('retry rebuilds the same encounter and defeat unlocks nothing', () => {
+  const session = new Session(7);
+  session.start(0);
+  const firstSerial = session.serial;
+  session.battle.finish('defeat');
+  session.settle();
+  assert.equal(session.unlocked, 1);
+  session.receive({ type: 'retry' });
+  assert.equal(session.screen, 'battle');
+  assert.equal(session.encounterIndex, 0);
+  assert.equal(session.serial, firstSerial + 1);
+});
+
+test('battle snapshots expose the active hand and reachable hexes', () => {
+  const session = new Session(9);
+  session.start(0);
+  const snapshot = session.snapshot();
+  assert.equal(snapshot.screen, 'battle');
+  assert.equal(snapshot.battle.hand.length, 4, 'three drawn at the start plus one on the first turn');
+  assert.ok(snapshot.battle.reachable.length > 0);
+  assert.equal(snapshot.battle.fervor, 4, 'starts at 2 and gains 2 on the first turn');
+  assert.ok(snapshot.battle.log.length > 0);
+});
+
+// ------------------------------------------------------------ integration
+
+test('every encounter builds a legal battle with the three heroines', () => {
+  for (let index = 0; index < 3; index += 1) {
+    const battle = new Battle(battleSpec(index), 11 + index);
+    assert.equal(battle.encounter, index);
+    assert.equal(battle.livingUnits('allies').length, 3);
+    assert.ok(battle.livingUnits('torment').length >= 2);
+    assert.ok(battle.snapshot().turnOrder.length >= 5);
+  }
+});
+
+test('a whole encounter can be played to a result without stalling', () => {
+  const battle = new Battle(battleSpec(0), 3);
+  for (let step = 0; step < 400 && !battle.outcome; step += 1) {
+    if (battle.needsEnemyTurn()) {
+      battle.runEnemyTurn();
+      continue;
+    }
+    const unit = battle.currentUnit();
+    const targets = battle.attackTargets(unit);
+    if (targets.length > 0) {
+      battle.receive({ type: 'attack', target: targets[0].id });
+      continue;
+    }
+    const enemies = battle.livingUnits('torment');
+    const nearest = enemies.reduce((best, enemy) =>
+      hexDistance(unit.hex, enemy.hex) < hexDistance(unit.hex, best.hex) ? enemy : best,
+    );
+    const reachable = battle.reachable(unit);
+    let destination = null;
+    let bestDistance = hexDistance(unit.hex, nearest.hex);
+    for (const key of reachable.keys()) {
+      const cell = fromKey(key);
+      const gap = hexDistance(cell, nearest.hex);
+      if (gap < bestDistance) {
+        bestDistance = gap;
+        destination = cell;
+      }
+    }
+    if (destination) battle.receive({ type: 'move', to: destination });
+    else battle.receive({ type: 'endTurn' });
+  }
+  assert.ok(battle.outcome, 'the battle should settle within the round limit');
+});
+
+test('simultaneous elimination is a draw, not a victory', () => {
+  const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  battle.damageUnit(current(battle), 999);
+  battle.damageUnit(enemyOf(battle), 999);
+  battle.checkOutcome();
+  assert.equal(battle.outcome, 'draw');
+});

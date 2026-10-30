@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Torment — A Hex Tactics Battle</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230a0710'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='Georgia,serif' font-size='20' fill='%23e0bd76'%3ET%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three.module.js",
+          "three/addons/": "./vendor/addons/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Torment battlefield"></canvas>
+
+    <div id="ui">
+      <header id="topbar" class="hidden">
+        <div class="topbar-left">
+          <span class="wordmark">Torment</span>
+          <span id="encounter-name" class="encounter-name"></span>
+        </div>
+        <div class="topbar-center">
+          <ol id="turn-order" class="turn-order"></ol>
+        </div>
+        <div class="topbar-right">
+          <span id="round-chip" class="round-chip">Round 1</span>
+        </div>
+      </header>
+
+      <aside id="chronicle" class="hidden">
+        <h2>Chronicle</h2>
+        <ol id="log"></ol>
+      </aside>
+
+      <section id="hand-panel" class="hidden">
+        <div id="hero-strip" class="hero-strip"></div>
+        <div id="hand" class="hand"></div>
+        <div class="controls">
+          <span id="hint" class="hint">Green: move · Red: attack · Click a card to aim</span>
+          <button id="cancel-target" class="btn ghost hidden" type="button">Cancel aim <kbd>Esc</kbd></button>
+          <button id="end-turn" class="btn primary" type="button">End turn <kbd>Space</kbd></button>
+        </div>
+      </section>
+
+      <div id="toast" role="status" aria-live="polite"></div>
+      <div id="menu" class="overlay"></div>
+      <div id="result" class="overlay hidden"></div>
+    </div>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
