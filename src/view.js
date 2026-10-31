@@ -21,6 +21,13 @@ const STATUS_COLORS = {
   rooted: 0xb98a5c,
 };
 
+// The castle kit is modelled at one unit per module, which is as wide as a hex
+// column. Scale it down so the walls read as a wall around the field rather than
+// a rim on top of it, and give the courtyard room to breathe.
+const CASTLE_SCALE = 0.8;
+const WALLS_ACROSS = 19; // segments along the north and south walls; odd, so the gate sits centred
+const WALLS_DEEP = 17; // segments along the east and west walls
+
 export class BattleView {
   constructor(canvas) {
     this.canvas = canvas;
@@ -42,8 +49,8 @@ export class BattleView {
       0.1,
       100,
     );
-    this.camera.position.set(0, 11.8, 13.2);
-    this.camera.lookAt(0, -1.0, 0.4);
+    this.camera.position.set(0, 15.2, 17.4);
+    this.camera.lookAt(0, -1.0, 2.6);
 
     this.time = 0;
     this.serial = -1;
@@ -106,10 +113,10 @@ export class BattleView {
     sun.position.set(5.5, 13, 7.5);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -11;
-    sun.shadow.camera.right = 11;
-    sun.shadow.camera.top = 11;
-    sun.shadow.camera.bottom = -11;
+    sun.shadow.camera.left = -14;
+    sun.shadow.camera.right = 14;
+    sun.shadow.camera.top = 14;
+    sun.shadow.camera.bottom = -14;
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 40;
     sun.shadow.bias = -0.0006;
@@ -157,8 +164,12 @@ export class BattleView {
     ground.receiveShadow = true;
     this.scene.add(ground);
 
+    const segment = CASTLE_SCALE;
+    const halfWidth = (WALLS_ACROSS * segment) / 2;
+    const halfDepth = (WALLS_DEEP * segment) / 2;
+
     const platform = new THREE.Mesh(
-      new THREE.BoxGeometry(10.4, 0.28, 9.6),
+      new THREE.BoxGeometry(halfWidth * 2 - 0.1, 0.28, halfDepth * 2 - 0.1),
       new THREE.MeshStandardMaterial({ color: 0x2a2233, roughness: 0.92, metalness: 0.06 }),
     );
     platform.position.y = -0.12;
@@ -200,48 +211,52 @@ export class BattleView {
       this.highlights.set(hex.key(cell), highlight);
     }
 
-    for (let z = -4.6; z <= 4.6; z += 1) {
-      this.placeModel('wall', -5.45, 0, z, Math.PI / 2);
-      this.placeModel('wall', 5.45, 0, z, -Math.PI / 2);
+    // Segments tile each wall edge exactly; the gate takes the centre of the north wall.
+    for (let i = 0; i < WALLS_ACROSS; i += 1) {
+      const x = -halfWidth + segment / 2 + i * segment;
+      const northPiece = i === (WALLS_ACROSS - 1) / 2 ? 'gate' : 'wall';
+      this.placeModel(northPiece, x, 0, -halfDepth, 0, CASTLE_SCALE);
+      this.placeModel('wall', x, 0, halfDepth, 0, CASTLE_SCALE);
     }
-    for (let x = -4.6; x <= 4.6; x += 1) {
-      if (Math.abs(x) < 0.5) continue;
-      this.placeModel('wall', x, 0, -5.45, 0);
+    for (let j = 0; j < WALLS_DEEP; j += 1) {
+      const z = -halfDepth + segment / 2 + j * segment;
+      this.placeModel('wall', -halfWidth, 0, z, Math.PI / 2, CASTLE_SCALE);
+      this.placeModel('wall', halfWidth, 0, z, -Math.PI / 2, CASTLE_SCALE);
     }
-    this.placeModel('gate', 0, 0, -5.45, 0);
 
     for (const [x, z] of [
-      [-5.45, -5.45],
-      [5.45, -5.45],
-      [-5.45, 4.6],
-      [5.45, 4.6],
+      [-halfWidth, -halfDepth],
+      [halfWidth, -halfDepth],
+      [-halfWidth, halfDepth],
+      [halfWidth, halfDepth],
     ]) {
-      this.placeModel('towerBase', x, 0, z);
-      this.placeModel('tower', x, 1, z);
-      this.placeModel('towerTop', x, 2, z);
+      this.placeModel('towerBase', x, 0, z, 0, CASTLE_SCALE);
+      this.placeModel('tower', x, CASTLE_SCALE, z, 0, CASTLE_SCALE);
+      this.placeModel('towerTop', x, CASTLE_SCALE * 2, z, 0, CASTLE_SCALE);
     }
 
-    for (const [x, z, scale] of [
-      [-7.6, -4.6, 1.1],
-      [7.6, -4.6, 1.1],
-      [-7.9, 2.4, 0.95],
-      [7.9, 2.4, 0.95],
+    // Trees stand outside the walls; shrubs and props sit in the courtyard margin.
+    for (const [x, z] of [
+      [-halfWidth - 2.4, -halfDepth + 0.6],
+      [halfWidth + 2.4, -halfDepth + 0.6],
+      [-halfWidth - 2.6, 2.4],
+      [halfWidth + 2.6, 2.4],
     ]) {
-      this.placeModel('tree', x, 0, z, 0, scale);
+      this.placeModel('tree', x, 0, z, 0, 0.9);
     }
     for (const [x, z] of [
-      [-6.5, -1.5],
-      [6.5, -1.5],
-      [-6.4, 4.4],
-      [6.4, 4.4],
+      [-6.4, -1.5],
+      [6.4, -1.5],
+      [-6.2, 3.9],
+      [6.2, 3.9],
     ]) {
-      this.placeModel('shrub', x, 0, z);
+      this.placeModel('shrub', x, 0, z, 0, 0.8);
     }
 
-    this.placeModel('crate', -4.85, 0, 3.9, 0.4, 1.1);
-    this.placeModel('crate', -4.6, 0, 3.1, -0.2, 0.9);
-    this.placeModel('barrel', 4.9, 0, 3.8, 0, 1.0);
-    this.placeModel('barrel', 4.7, 0, 3.1, 0, 0.85);
+    this.placeModel('crate', -6.1, 0, 5.4, 0.4, 0.8);
+    this.placeModel('crate', -5.6, 0, 5.9, -0.2, 0.7);
+    this.placeModel('barrel', 6.1, 0, 5.2, 0, 0.8);
+    this.placeModel('barrel', 5.7, 0, 5.8, 0, 0.7);
 
     this.marker = new THREE.Mesh(
       new THREE.TorusGeometry(0.42, 0.035, 8, 32),
