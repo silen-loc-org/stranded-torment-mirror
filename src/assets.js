@@ -14,6 +14,14 @@ export const MODEL_FILES = {
   barrel: 'barrels.glb',
 };
 
+// Authored heroine models, loaded per unit and used instead of the procedural
+// silhouette when one exists for a heroine id.
+export const HERO_MODEL_DIR = 'assets/models/';
+
+export const HERO_MODEL_FILES = {
+  aislinn: 'aislinn.glb',
+};
+
 export const GROUND_TEXTURE = 'assets/textures_fantasy/floor_stone.png';
 
 export const CASTLE_TEXTURE_DIR = 'assets/castle_objects/Models/GLB format/Textures';

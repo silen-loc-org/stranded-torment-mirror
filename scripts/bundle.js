@@ -4,7 +4,7 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { CASTLE_TEXTURE_DIR, GROUND_TEXTURE, MODEL_DIR, MODEL_FILES } from '../src/assets.js';
+import { CASTLE_TEXTURE_DIR, GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES } from '../src/assets.js';
 import { CARDS, CHARACTERS } from '../src/catalog.js';
 
 const root = resolve(import.meta.dir, '..');
@@ -66,6 +66,7 @@ const usedAssets = new Set([
     .filter(Boolean),
   ...CARDS.map((card) => card.icon),
   ...Object.values(MODEL_FILES).map((file) => MODEL_DIR + file),
+  ...Object.values(HERO_MODEL_FILES).map((file) => HERO_MODEL_DIR + file),
 ]);
 for (const file of await readdir(join(root, CASTLE_TEXTURE_DIR))) {
   if (/\.(png|jpe?g|webp)$/i.test(file)) {
