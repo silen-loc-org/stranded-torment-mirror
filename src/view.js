@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GROUND_TEXTURE, MODEL_DIR, MODEL_FILES } from './assets.js';
+import { GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES } from './assets.js';
 import * as hex from './hex.js';
 
 const TILE_COLORS = {
@@ -55,6 +55,7 @@ export class BattleView {
     this.time = 0;
     this.serial = -1;
     this.models = {};
+    this.heroModels = {};
     this.unitVisuals = new Map();
     this.highlights = new Map();
     this.effects = [];
@@ -89,6 +90,19 @@ export class BattleView {
       }),
     );
     this.models = Object.fromEntries(loaded);
+
+    const heroes = await Promise.all(
+      Object.entries(HERO_MODEL_FILES).map(async ([name, file]) => {
+        try {
+          const gltf = await loader.loadAsync(encodeURI(HERO_MODEL_DIR + file));
+          return [name, gltf.scene];
+        } catch (error) {
+          console.warn(`Could not load heroine model ${file}`, error);
+          return [name, null];
+        }
+      }),
+    );
+    this.heroModels = Object.fromEntries(heroes.filter(([, scene]) => scene));
 
     try {
       const texture = await new THREE.TextureLoader().loadAsync(GROUND_TEXTURE);
@@ -297,7 +311,110 @@ export class BattleView {
     });
   }
 
+  addUnitHud(group, unit, barY) {
+    const bar = new THREE.Group();
+    const back = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.88, 0.11),
+      new THREE.MeshBasicMaterial({ color: 0x0d0912, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.82, 0.06),
+      new THREE.MeshBasicMaterial({
+        color: unit.team === 'allies' ? 0x74e39b : 0xff5f74,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    fill.position.z = 0.002;
+    bar.add(back, fill);
+    bar.position.y = barY;
+    bar.renderOrder = 3;
+    group.add(bar);
+
+    const statusDots = [];
+    Object.entries(STATUS_COLORS).forEach(([status, dotColor], index) => {
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.045, 8, 8),
+        new THREE.MeshBasicMaterial({ color: dotColor }),
+      );
+      dot.position.set(-0.21 + index * 0.14, barY + 0.13, 0);
+      dot.visible = false;
+      group.add(dot);
+      statusDots.push({ status, dot });
+    });
+
+    return { bar, fill, statusDots };
+  }
+
+  buildHeroUnit(unit, source) {
+    const group = new THREE.Group();
+    const color = new THREE.Color(unit.color);
+
+    // Clone the authored GLB per unit, with independent materials so combat
+    // flashes do not light up every other heroine sharing the same model.
+    const body = new THREE.Group();
+    const model = source.clone(true);
+    const flashMaterials = [];
+    model.traverse((object) => {
+      if (!object.isMesh) return;
+      object.castShadow = true;
+      object.receiveShadow = true;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      const clones = materials.map((material) => {
+        const clone = material.clone();
+        if (clone.emissive) {
+          flashMaterials.push({
+            material: clone,
+            baseEmissive: clone.emissive.clone(),
+            baseIntensity: clone.emissiveIntensity,
+          });
+        }
+        return clone;
+      });
+      object.material = Array.isArray(object.material) ? clones : clones[0];
+    });
+    model.scale.setScalar(0.78);
+    body.add(model);
+    group.add(body);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.37, 0.02, 6, 24),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6 }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    group.add(ring);
+
+    const height = new THREE.Box3().setFromObject(body).max.y;
+    const { bar, fill, statusDots } = this.addUnitHud(group, unit, height + 0.2);
+
+    const point = hex.center(unit.hex);
+    group.position.set(point.x, 0, point.z);
+    this.scene.add(group);
+
+    const visual = {
+      group,
+      body,
+      bodyBaseY: 0,
+      material: null,
+      flashMaterials,
+      fill,
+      bar,
+      statusDots,
+      baseY: height,
+      target: new THREE.Vector3(point.x, 0, point.z),
+      flashUntil: 0,
+      flashColor: new THREE.Color(0xffffff),
+      deathAt: 0,
+    };
+    this.unitVisuals.set(unit.id, visual);
+    return visual;
+  }
+
   buildUnit(unit) {
+    const heroModel = unit.team === 'allies' ? this.heroModels[unit.character] : null;
+    if (heroModel) return this.buildHeroUnit(unit, heroModel);
+
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
     const material = new THREE.MeshStandardMaterial({
@@ -397,35 +514,7 @@ export class BattleView {
       }
     }
 
-    const bar = new THREE.Group();
-    const back = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.88, 0.11),
-      new THREE.MeshBasicMaterial({ color: 0x0d0912, transparent: true, opacity: 0.85, depthWrite: false }),
-    );
-    const fill = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.82, 0.06),
-      new THREE.MeshBasicMaterial({
-        color: unit.team === 'allies' ? 0x74e39b : 0xff5f74,
-        depthWrite: false,
-      }),
-    );
-    fill.position.z = 0.002;
-    bar.add(back, fill);
-    bar.position.y = baseY + 0.5;
-    bar.renderOrder = 3;
-    group.add(bar);
-
-    const statusDots = [];
-    Object.entries(STATUS_COLORS).forEach(([status, dotColor], index) => {
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.045, 8, 8),
-        new THREE.MeshBasicMaterial({ color: dotColor }),
-      );
-      dot.position.set(-0.21 + index * 0.14, baseY + 0.63, 0);
-      dot.visible = false;
-      group.add(dot);
-      statusDots.push({ status, dot });
-    });
+    const { bar, fill, statusDots } = this.addUnitHud(group, unit, baseY + 0.5);
 
     const point = hex.center(unit.hex);
     group.position.set(point.x, 0, point.z);
@@ -572,7 +661,18 @@ export class BattleView {
         else if (status === 'rooted') dot.visible = unit.rooted > 0;
       }
 
-      if (visual.flashUntil > this.time) {
+      if (visual.flashMaterials) {
+        const flashing = visual.flashUntil > this.time;
+        for (const entry of visual.flashMaterials) {
+          if (flashing) {
+            entry.material.emissive.copy(visual.flashColor);
+            entry.material.emissiveIntensity = 1.5;
+          } else {
+            entry.material.emissive.copy(entry.baseEmissive);
+            entry.material.emissiveIntensity = entry.baseIntensity;
+          }
+        }
+      } else if (visual.flashUntil > this.time) {
         visual.material.emissive.copy(visual.flashColor);
         visual.material.emissiveIntensity = 1.6;
       } else {
@@ -584,7 +684,11 @@ export class BattleView {
     for (const [id, visual] of this.unitVisuals) {
       if (!alive.has(id)) {
         this.scene.remove(visual.group);
-        visual.material.dispose();
+        if (visual.flashMaterials) {
+          for (const entry of visual.flashMaterials) entry.material.dispose();
+        } else {
+          visual.material.dispose();
+        }
         this.unitVisuals.delete(id);
       }
     }
