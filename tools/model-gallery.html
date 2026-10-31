@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Torment — Model gallery</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #120f18;
+        --panel: #1c1723;
+        --line: #2d2536;
+        --ink: #e9e1d6;
+        --muted: #9a8fa5;
+        --gold: #e0bd76;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font: 14px/1.45 ui-sans-serif, system-ui, sans-serif;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 12px 20px;
+        padding: 14px 20px;
+        background: rgba(18, 15, 24, 0.94);
+        border-bottom: 1px solid var(--line);
+        backdrop-filter: blur(8px);
+      }
+      h1 { margin: 0; font: 600 18px Georgia, serif; color: var(--gold); }
+      input {
+        min-width: 260px;
+        padding: 7px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--panel);
+        color: var(--ink);
+        font: inherit;
+      }
+      #status { color: var(--muted); font-size: 13px; }
+      main {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 14px;
+        padding: 18px 20px 40px;
+      }
+      figure {
+        margin: 0;
+        overflow: hidden;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      figure canvas {
+        display: block;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        background: #171320;
+      }
+      figcaption { padding: 9px 11px 11px; }
+      .name {
+        display: block;
+        overflow: hidden;
+        font-weight: 600;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .meta { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+      .path {
+        display: block;
+        overflow: hidden;
+        margin-top: 2px;
+        color: #6f6479;
+        font-size: 10.5px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .error { color: #ff8d7e; }
+      .hidden { display: none; }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "../vendor/three.module.js",
+          "three/addons/": "../vendor/addons/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <h1>Model gallery</h1>
+      <input id="filter" type="search" placeholder="Filter by name or folder…" autocomplete="off" />
+      <span id="status">Loading models…</span>
+    </header>
+    <main id="grid"></main>
+
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      const grid = document.querySelector('#grid');
+      const status = document.querySelector('#status');
+      const filter = document.querySelector('#filter');
+
+      const width = 320;
+      const height = 240;
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setPixelRatio(1);
+      renderer.setSize(width, height);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+
+      const camera = new THREE.PerspectiveCamera(35, width / height, 0.01, 100);
+      camera.position.set(2.05, 1.5, 2.35);
+      camera.lookAt(0, 0, 0);
+
+      // `?q=` lets a screenshot filter the sheet without touching the input.
+      const params = new URLSearchParams(location.search);
+      if (params.get('q')) filter.value = params.get('q');
+
+      const loader = new GLTFLoader();
+      const gallery = { ready: false, total: 0, done: 0, errors: [] };
+      window.__gallery = gallery;
+
+      const cards = [];
+
+      function countTriangles(root) {
+        let triangles = 0;
+        let meshes = 0;
+        root.traverse((object) => {
+          if (!object.isMesh || !object.geometry?.attributes?.position) return;
+          meshes += 1;
+          const geometry = object.geometry;
+          triangles += geometry.index
+            ? geometry.index.count / 3
+            : geometry.attributes.position.count / 3;
+        });
+        return { triangles: Math.round(triangles), meshes };
+      }
+
+      function renderThumbnail(scene) {
+        renderer.render(scene, camera);
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+        return canvas;
+      }
+
+      function makeScene(model) {
+        model.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const maxDimension = Math.max(size.x, size.y, size.z);
+
+        model.position.sub(center);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x171320);
+        scene.add(new THREE.HemisphereLight(0xc4d4ff, 0x2a1f33, 1.7));
+
+        const key = new THREE.DirectionalLight(0xfff0d0, 2.6);
+        key.position.set(3, 5, 4);
+        scene.add(key);
+
+        const fill = new THREE.DirectionalLight(0x8899ff, 1.0);
+        fill.position.set(-4, 2, -3);
+        scene.add(fill);
+
+        const group = new THREE.Group();
+        group.add(model);
+        if (maxDimension > 0) group.scale.setScalar(1.8 / maxDimension);
+        scene.add(group);
+        return { scene, size };
+      }
+
+      function addCard(path) {
+        const figure = document.createElement('figure');
+        const caption = document.createElement('figcaption');
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = path.split('/').pop().replace(/\.glb$/i, '');
+        name.title = path;
+        const meta = document.createElement('span');
+        meta.className = 'meta';
+        meta.textContent = 'Loading…';
+        const folder = document.createElement('span');
+        folder.className = 'path';
+        folder.textContent = path.split('/').slice(0, -1).join(' / ');
+        caption.append(name, meta, folder);
+        figure.append(caption);
+        grid.append(figure);
+        const card = { path, figure, meta, canvas: null, search: path.toLowerCase() };
+        cards.push(card);
+        return card;
+      }
+
+      function applyFilter() {
+        const query = filter.value.trim().toLowerCase();
+        let shown = 0;
+        let hidden = 0;
+        for (const card of cards) {
+          const match = !query || card.search.includes(query);
+          card.figure.classList.toggle('hidden', !match);
+          if (match) shown += 1;
+          else hidden += 1;
+        }
+        status.textContent = `${shown} shown${hidden ? ` · ${hidden} hidden` : ''} · ${gallery.total} models`;
+        gallery.shown = shown;
+      }
+
+      filter.addEventListener('input', applyFilter);
+
+      async function loadModel(card, index) {
+        try {
+          const gltf = await loader.loadAsync(encodeURI('/' + card.path));
+          const { scene, size } = makeScene(gltf.scene);
+          const canvas = renderThumbnail(scene);
+          card.figure.insertBefore(canvas, card.figure.firstChild);
+          card.canvas = canvas;
+          const { triangles, meshes } = countTriangles(gltf.scene);
+          card.meta.textContent = `${triangles.toLocaleString()} tris · ${meshes} mesh${meshes === 1 ? '' : 'es'} · ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)}`;
+        } catch (error) {
+          card.meta.className = 'meta error';
+          card.meta.textContent = `Failed: ${error.message}`;
+          gallery.errors.push({ path: card.path, message: String(error.message ?? error) });
+        }
+        gallery.done = index + 1;
+        status.textContent = `Rendering ${gallery.done} / ${gallery.total}…`;
+      }
+
+      async function start() {
+        const response = await fetch('/__models');
+        const { models } = await response.json();
+        gallery.total = models.length;
+
+        for (const path of models) addCard(path);
+        applyFilter();
+
+        for (const [index, path] of models.entries()) {
+          const card = cards.find((candidate) => candidate.path === path);
+          await loadModel(card, index);
+        }
+
+        gallery.ready = true;
+        applyFilter();
+        status.textContent = `${cards.length} models${gallery.errors.length ? ` · ${gallery.errors.length} failed` : ''}`;
+      }
+
+      start().catch((error) => {
+        status.textContent = `Gallery failed: ${error.message}`;
+        gallery.ready = true;
+        gallery.errors.push({ path: '', message: String(error.message ?? error) });
+      });
+    </script>
+  </body>
+</html>

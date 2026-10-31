@@ -1,6 +1,7 @@
 // Minimal static file server for the game, using Bun's built-in HTTP server.
 
-import { extname, resolve, sep } from 'node:path';
+import { readdir } from 'node:fs/promises';
+import { extname, join, relative, resolve, sep } from 'node:path';
 
 const rootArgument = process.argv[2];
 const root = rootArgument ? resolve(rootArgument) : resolve(import.meta.dir, '..');
@@ -21,6 +22,19 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+// Every model under assets/ in a stable order, relative to the served root.
+// The model gallery page uses this instead of keeping a manifest in sync.
+async function listModels(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...(await listModels(path)));
+    else if (/\.(glb|gltf)$/i.test(entry.name)) files.push(relative(root, path));
+  }
+  return files.sort((a, b) => a.localeCompare(b));
+}
+
 const server = Bun.serve({
   hostname,
   port,
@@ -30,6 +44,15 @@ const server = Bun.serve({
     }
 
     const url = new URL(request.url);
+
+    if (url.pathname === '/__models') {
+      try {
+        return Response.json({ models: await listModels(join(root, 'assets')) });
+      } catch {
+        return Response.json({ models: [] });
+      }
+    }
+
     let pathname;
     try {
       pathname = decodeURIComponent(url.pathname);

@@ -23,7 +23,14 @@ const ui = {
   result: document.querySelector('#result'),
 };
 
-const session = new Session((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+// A `?seed=` query parameter makes a battle reproducible for screenshots and
+// bug reports; without it every load gets a fresh shuffle.
+const requestedSeed = Number(new URLSearchParams(window.location.search).get('seed'));
+const initialSeed =
+  Number.isInteger(requestedSeed) && requestedSeed > 0
+    ? requestedSeed >>> 0
+    : (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+const session = new Session(initialSeed);
 const view = new BattleView(canvas);
 
 const state = {
@@ -41,8 +48,18 @@ const OUTCOME_TEXT = {
   draw: 'Neither side yields. The Torment withdraws into the dark.',
 };
 
-// Debug handle for the browser console and automated smoke checks.
-window.torment = { session, view, state };
+// Debug handle for the browser console and automated smoke checks
+// (`scripts/shot.js` drives the game through it).
+window.torment = {
+  session,
+  view,
+  state,
+  ready: false,
+  start: (index) => startEncounter(index),
+  transition: (command) => transition(command),
+  command: (command) => battleCommand(command),
+  refresh: () => updateUi(true),
+};
 
 const escapeHtml = (value) =>
   String(value).replace(
@@ -55,6 +72,7 @@ async function boot() {
   updateUi(true);
   await view.load();
   updateUi(true);
+  window.torment.ready = true;
   requestAnimationFrame(frame);
 }
 

@@ -122,8 +122,11 @@ src/view.js         Three.js battlefield, units, highlights, effects
 src/main.js         DOM UI, input, and the animation loop
 src/assets.js       asset paths shared by the view and the bundler
 scripts/serve.js    Bun static file server
+scripts/shot.js     screenshot and smoke-test harness
 scripts/check.js    Bun build check for every browser module
 scripts/bundle.js   produces the deployable dist/ bundle
+tools/model-gallery.html  contact sheet of every GLB under assets/
+tools/blender/      headless Blender build/export helpers
 tests/              Bun tests for the grid and rules engine
 vendor/             pinned Three.js module and GLTFLoader addons
 assets/             castle kit, textures, and game icons
@@ -143,6 +146,59 @@ bun run check
 The tests cover initiative order, movement blocking, attacks and retaliation,
 every card effect, deck reshuffling, victory/defeat, enemy pathing, and session
 progression.
+
+## Tooling
+
+Screenshot and modelling tools are dev dependencies (`bun install` after
+cloning). On a fresh machine also run `bunx playwright install chromium` once;
+the browser is cached in `~/.cache/ms-playwright`.
+
+`bun scripts/shot.js` boots the dev server (or reuses one already running),
+opens the game in Chromium, drives it through `window.torment`, and writes a
+PNG. It prints the scene state plus any console errors, page errors, or failed
+requests, so a visual check doubles as a smoke test.
+
+```sh
+bun scripts/shot.js                 # menu        -> shots/menu.png
+bun scripts/shot.js battle:1        # encounter 1 -> shots/battle-1.png
+bun scripts/shot.js battle:3        # any encounter, even if still locked
+bun scripts/shot.js result          # victory screen
+bun scripts/shot.js battle:1 -e "document.querySelector('[data-card]').click()" --wait 400
+bun scripts/shot.js models --full   # every model -> shots/models.png
+bun --watch scripts/shot.js battle:1   # re-capture on every save
+```
+
+Useful flags: `--headed` (real GPU window), `--scale 2` (HiDPI), `--frames 3
+--every 400` (animation stills), `--url <page>`, `--full`, `--seed <n>`, and
+`--strict` (fail on console errors too). Add `?seed=<n>` to any game URL to make
+a battle's shuffle and AI deterministic. `window.torment` exposes the session,
+view, and `start` / `transition` / `command` / `refresh` helpers for ad-hoc
+automation.
+
+Open <http://127.0.0.1:8080/tools/model-gallery.html> to browse every GLB under
+`assets/` as labelled thumbnails with triangle counts and dimensions; `?q=`
+filters it. It is a dev page, not part of the bundle.
+
+### Blender
+
+Blender 5.2 is installed at `~/.local/opt/blender` (`blender` is on `PATH`).
+Both helpers run headless, so they work over SSH:
+
+```sh
+# Export a .blend made in the UI (or by script) to a GLB the game can load.
+blender -b my-model.blend -P tools/blender/export_glb.py -- --out assets/models/my-model.glb
+
+# Build and export the example prop, to check the whole pipeline.
+blender -b --factory-startup -P tools/blender/example_prop.py -- --out /tmp/shard.glb
+
+# Inspect, validate, or optimise a GLB.
+bunx gltf-transform inspect assets/models/my-model.glb
+bunx gltf-transform optimize in.glb out.glb
+```
+
+After exporting under `assets/`, add the filename to `src/assets.js` if the
+game should load it, then capture `bun scripts/shot.js models` to see it beside
+the castle kit.
 
 ## Assets
 
