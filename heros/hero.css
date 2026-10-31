@@ -1,0 +1,554 @@
+/* Shared page style for all heroine story pages.
+   Only the ability cards (.cards--*) are themed per heroine. */
+
+:root {
+  --paper: #f6efe2;
+  --ink: #2c2116;
+  --ink-soft: #6f5c44;
+  --bronze: #8a6739;
+  --bronze-deep: #5f4526;
+  --line: rgba(95, 69, 38, .28);
+  --panel: rgba(255, 252, 244, .55);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--ink);
+  font-family: var(--serif);
+  background:
+    radial-gradient(1000px 600px at 80% -10%, rgba(255, 251, 238, .95), transparent 60%),
+    radial-gradient(900px 700px at 0% 30%, rgba(205, 184, 148, .35), transparent 65%),
+    linear-gradient(165deg, #f8f1e4 0%, #efe2cb 45%, #e2cfb0 100%);
+  background-attachment: fixed;
+}
+
+/* paper grain */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .28;
+  background-image:
+    repeating-linear-gradient(92deg, transparent 0 46px, rgba(59, 42, 24, .05) 46px 48px),
+    repeating-linear-gradient(4deg, transparent 0 90px, rgba(255, 255, 255, .05) 90px 92px);
+}
+
+/* soft vignette */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(110% 90% at 50% 30%, transparent 55%, rgba(59, 42, 24, .18) 100%);
+}
+
+.page {
+  position: relative;
+  z-index: 1;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 40px 24px 96px;
+}
+
+/* ── breadcrumbs ─────────────────────────────────────── */
+.crumbs {
+  font-family: var(--sans);
+  font-size: .72rem;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin-bottom: 34px;
+}
+.crumbs a { color: inherit; text-decoration: none; }
+.crumbs a:hover { color: var(--bronze-deep); }
+.crumbs span { opacity: .5; margin: 0 .6em; }
+
+/* ── hero ────────────────────────────────────────────── */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: clamp(28px, 4.6vw, 58px);
+  align-items: center;
+}
+
+.portrait {
+  position: relative;
+  margin: 0;
+  border-radius: 200px 200px 16px 16px;
+  overflow: hidden;
+  border: 1px solid rgba(44, 33, 22, .4);
+  box-shadow:
+    0 30px 70px -34px rgba(44, 33, 22, .65),
+    0 0 0 8px rgba(255, 255, 255, .28),
+    0 0 0 9px rgba(95, 69, 38, .2);
+}
+.portrait img { display: block; width: 100%; height: auto; }
+.portrait::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 62%, rgba(44, 33, 22, .18));
+}
+
+.eyebrow {
+  font-family: var(--sans);
+  font-size: .72rem;
+  letter-spacing: .34em;
+  text-transform: uppercase;
+  color: var(--bronze-deep);
+  margin: 0 0 12px;
+}
+h1 {
+  font-size: clamp(2.9rem, 7.4vw, 5.2rem);
+  font-weight: 400;
+  line-height: .94;
+  letter-spacing: -.02em;
+  margin: 0 0 10px;
+  color: var(--ink);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .35);
+}
+.title-role {
+  font-style: italic;
+  font-size: clamp(1.05rem, 2vw, 1.35rem);
+  color: var(--bronze-deep);
+  margin: 0 0 22px;
+}
+.tagline {
+  font-size: 1.08rem;
+  line-height: 1.75;
+  color: var(--ink-soft);
+  max-width: 46ch;
+  margin: 0 0 28px;
+}
+
+.stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.stat-row li {
+  font-family: var(--sans);
+  font-size: .64rem;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .6), rgba(255, 255, 255, .2));
+  border: 1px solid rgba(95, 69, 38, .3);
+  border-radius: 6px;
+  padding: 5px 9px;
+  box-shadow: 0 3px 10px -6px rgba(44, 33, 22, .6);
+}
+.stat-row b { font-weight: 700; color: var(--bronze-deep); margin-left: .35em; }
+
+/* ── story ───────────────────────────────────────────── */
+.story {
+  margin-top: clamp(56px, 9vw, 96px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(28px, 6vw, 72px);
+  align-items: start;
+}
+
+.story h2,
+.abilities-head h2 {
+  font-family: var(--sans);
+  font-size: .76rem;
+  letter-spacing: .3em;
+  text-transform: uppercase;
+  color: var(--bronze-deep);
+  margin: 0 0 20px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid rgba(95, 69, 38, .3);
+}
+
+.story-copy p {
+  font-size: 1.06rem;
+  line-height: 1.85;
+  color: #4b3a22;
+  margin: 0 0 1.15em;
+}
+.story-copy p:first-of-type::first-letter {
+  float: left;
+  font-size: 4.5em;
+  line-height: .78;
+  padding: .06em .12em 0 0;
+  color: var(--bronze-deep);
+}
+.story-copy em { color: var(--ink); }
+.story-copy strong { color: var(--bronze-deep); font-weight: 600; }
+
+.story-aside { min-width: 0; }
+
+.pullquote {
+  margin: 0 0 26px;
+  padding: 26px 28px;
+  background: linear-gradient(135deg, rgba(255, 252, 244, .8), rgba(246, 239, 226, .35));
+  border: 1px solid rgba(95, 69, 38, .24);
+  border-left: 4px solid var(--bronze);
+  border-radius: 3px 16px 16px 3px;
+  font-size: 1.24rem;
+  font-style: italic;
+  line-height: 1.6;
+  color: var(--ink);
+  box-shadow: 0 20px 44px -34px rgba(44, 33, 22, .8);
+}
+
+.facts {
+  display: grid;
+  gap: 13px;
+  margin-top: 12px;
+}
+.fact {
+  padding: 16px 18px;
+  background: linear-gradient(135deg, rgba(255, 252, 244, .65), rgba(255, 252, 244, .2));
+  border: 1px solid rgba(95, 69, 38, .24);
+  border-radius: 10px;
+  box-shadow: 0 14px 30px -26px rgba(44, 33, 22, .9);
+}
+.fact h3 {
+  font-family: var(--sans);
+  font-size: .65rem;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: var(--bronze-deep);
+  margin: 0 0 7px;
+}
+.fact p { margin: 0; font-size: .95rem; line-height: 1.55; color: #4b3a22; }
+
+.sketchbook {
+  margin-top: 26px;
+  padding: 20px 22px;
+  background: rgba(255, 252, 244, .3);
+  border: 1px dashed rgba(95, 69, 38, .42);
+  border-radius: 12px;
+  font-family: var(--sans);
+  font-size: .84rem;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.sketchbook strong {
+  display: block;
+  font-size: .66rem;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--bronze-deep);
+  margin-bottom: 6px;
+}
+
+/* ── abilities ───────────────────────────────────────── */
+.abilities { margin-top: clamp(64px, 10vw, 112px); }
+
+.abilities-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 2px solid rgba(95, 69, 38, .3);
+  margin-bottom: 30px;
+  padding-bottom: 12px;
+}
+.abilities-head h2 {
+  font-family: var(--serif);
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  font-weight: 400;
+  letter-spacing: -.01em;
+  text-transform: none;
+  color: var(--ink);
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.abilities-head p {
+  font-family: var(--sans);
+  font-size: .72rem;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin: 0;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+/* shared card skeleton — colours and flourish come from the theme below */
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 256px;
+  padding: 22px 20px 18px;
+  overflow: hidden;
+  transition: transform .35s ease, box-shadow .35s ease, border-color .35s ease;
+}
+.card:hover { transform: translateY(-6px); }
+
+.card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.card-name {
+  font-size: 1.16rem;
+  line-height: 1.2;
+  margin: 0;
+}
+.cost {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  font-family: var(--sans);
+  font-size: .82rem;
+  font-weight: 600;
+}
+.card-meta {
+  font-family: var(--sans);
+  font-size: .6rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin: 0 0 13px;
+}
+.card-text {
+  font-size: .93rem;
+  line-height: 1.6;
+  margin: 0;
+}
+.card-glyph {
+  margin-top: auto;
+  padding-top: 18px;
+  font-size: 1.2rem;
+}
+
+/* ══ Aislinn — blue water, white mist, dreamy glass ══ */
+.cards--aislinn .card {
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 80% at 80% 0%, rgba(255, 255, 255, .98), transparent 60%),
+    linear-gradient(160deg, #f7fbff 0%, #dcecff 48%, #bcd8f4 100%);
+  border: 1px solid rgba(255, 255, 255, .95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .9),
+    0 24px 50px -30px rgba(32, 69, 111, .55);
+}
+.cards--aislinn .card::before {
+  content: "";
+  position: absolute;
+  top: -80px;
+  right: -70px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(125, 182, 255, .55), transparent 70%);
+  filter: blur(6px);
+  pointer-events: none;
+}
+.cards--aislinn .card:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .9),
+    0 34px 60px -30px rgba(32, 69, 111, .7),
+    0 0 40px rgba(125, 182, 255, .4);
+}
+.cards--aislinn .card-name { color: #16304c; }
+.cards--aislinn .card-meta { color: #2f5d91; }
+.cards--aislinn .card-text { color: #2b4a6b; }
+.cards--aislinn .card-glyph { color: rgba(47, 93, 145, .55); }
+.cards--aislinn .cost {
+  border-radius: 50%;
+  color: #fff;
+  background: radial-gradient(circle at 35% 30%, #8fbcf0, #2f5d91 70%);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, .7), 0 4px 14px rgba(32, 69, 111, .45);
+}
+
+/* ══ Finella — black, blood red, gothic ══ */
+.cards--finella .card {
+  border-radius: 2px;
+  background:
+    radial-gradient(120% 90% at 50% -20%, rgba(120, 14, 26, .3), transparent 58%),
+    linear-gradient(168deg, #170a10 0%, #0c0508 55%, #070306 100%);
+  border: 1px solid rgba(179, 18, 31, .4);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .8),
+    inset 0 1px 0 rgba(255, 255, 255, .05),
+    0 26px 50px -30px rgba(0, 0, 0, .95);
+}
+.cards--finella .card::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgba(179, 18, 31, .18);
+  pointer-events: none;
+}
+.cards--finella .card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 42px;
+  height: 42px;
+  background: linear-gradient(225deg, rgba(179, 18, 31, .55) 0 50%, transparent 50%);
+  pointer-events: none;
+}
+.cards--finella .card:hover {
+  border-color: rgba(224, 52, 63, .75);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .8),
+    inset 0 1px 0 rgba(255, 255, 255, .06),
+    0 34px 60px -30px rgba(0, 0, 0, 1),
+    0 0 40px -6px rgba(179, 18, 31, .45);
+}
+.cards--finella .card-name { color: #f2e0dc; }
+.cards--finella .card-meta { color: #e0343f; }
+.cards--finella .card-text { color: #c1a7a5; }
+.cards--finella .card-glyph { color: rgba(179, 18, 31, .55); }
+.cards--finella .cost {
+  width: 30px;
+  height: 38px;
+  color: #f3d9d6;
+  background: radial-gradient(circle at 35% 25%, #c9202e, #6d0913 72%);
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 4px 14px rgba(179, 18, 31, .5);
+}
+.cards--finella .cost span { display: block; transform: rotate(45deg); }
+
+/* ══ Atlanta — brown leather, green forest, wood grain ══ */
+.cards--atlanta .card {
+  border-radius: 14px;
+  background:
+    repeating-linear-gradient(4deg, rgba(255, 255, 255, .04) 0 2px, transparent 2px 9px),
+    linear-gradient(160deg, #7a5a33 0%, #5b4021 48%, #3d2b15 100%);
+  border: 1px solid #2b1c0c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 199, .28),
+    inset 0 0 0 4px rgba(255, 236, 199, .06),
+    0 22px 44px -26px rgba(36, 23, 8, .9);
+}
+.cards--atlanta .card::before {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(201, 162, 90, .3);
+  pointer-events: none;
+}
+.cards--atlanta .card::after {
+  content: "";
+  position: absolute;
+  top: -16px;
+  right: -16px;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 65%, #7e9b52, #2c4423 70%);
+  opacity: .85;
+  pointer-events: none;
+}
+.cards--atlanta .card:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 199, .3),
+    inset 0 0 0 4px rgba(255, 236, 199, .08),
+    0 32px 56px -26px rgba(36, 23, 8, 1),
+    0 0 0 2px rgba(201, 162, 90, .35);
+}
+.cards--atlanta .card-name { color: #f7edd6; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+.cards--atlanta .card-meta { color: #d9c294; }
+.cards--atlanta .card-text { color: #ecdfc4; }
+.cards--atlanta .card-glyph { color: rgba(201, 162, 90, .75); }
+.cards--atlanta .cost {
+  border-radius: 50%;
+  color: #f7edd6;
+  font-weight: 700;
+  background: radial-gradient(circle at 35% 30%, #8fa966, #2c4423 72%);
+  box-shadow: 0 0 0 2px rgba(201, 162, 90, .65), 0 4px 12px rgba(0, 0, 0, .5);
+}
+
+/* ── shared signature row ────────────────────────────── */
+.signature {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+  font-family: var(--sans);
+  font-size: .75rem;
+  color: var(--ink-soft);
+}
+.signature .label {
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  font-size: .63rem;
+  color: var(--bronze-deep);
+  margin-right: 4px;
+}
+.chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 252, 244, .4);
+  border: 1px solid rgba(95, 69, 38, .3);
+}
+
+/* ── links and footer ────────────────────────────────── */
+.hero-links {
+  margin-top: clamp(56px, 9vw, 90px);
+  padding-top: 26px;
+  border-top: 2px solid rgba(95, 69, 38, .28);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 11px;
+  font-family: var(--sans);
+  font-size: .78rem;
+}
+.hero-links a {
+  padding: 9px 16px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--ink);
+  background: rgba(255, 252, 244, .38);
+  border: 1px solid rgba(95, 69, 38, .3);
+  transition: background .2s ease, transform .2s ease;
+}
+.hero-links a:hover { background: rgba(255, 252, 244, .8); transform: translateY(-1px); }
+
+footer {
+  margin-top: 40px;
+  font-family: var(--sans);
+  font-size: .7rem;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: rgba(44, 33, 22, .5);
+}
+
+/* ── responsive ──────────────────────────────────────── */
+@media (min-width: 960px) {
+  .card-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 820px) {
+  .hero, .story { grid-template-columns: 1fr; }
+  .portrait { max-width: 340px; margin: 0 auto; }
+  .story { gap: 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card, .hero-links a { transition: none; }
+}
