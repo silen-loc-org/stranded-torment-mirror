@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 750" role="img" aria-labelledby="title desc">
+  <title id="title">Atlanta, the Huntress</title>
+  <desc id="desc">A huntress in leathers draws a longbow in a sunlit green forest, a golden stag faint among the distant trunks.</desc>
+
+  <defs>
+    <linearGradient id="forest" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#173d2b"/>
+      <stop offset=".4" stop-color="#2f6b45"/>
+      <stop offset=".75" stop-color="#6f9a56"/>
+      <stop offset="1" stop-color="#b99b62"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff3c4" stop-opacity=".95"/>
+      <stop offset=".5" stop-color="#f5d98a" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#c9a45c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="trunk" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2a1a10"/>
+      <stop offset=".5" stop-color="#54351f"/>
+      <stop offset="1" stop-color="#1c120a"/>
+    </linearGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4f6b3d"/>
+      <stop offset=".6" stop-color="#31482a"/>
+      <stop offset="1" stop-color="#1d2c19"/>
+    </linearGradient>
+    <linearGradient id="leather" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8a5f38"/>
+      <stop offset=".55" stop-color="#5d3d22"/>
+      <stop offset="1" stop-color="#382514"/>
+    </linearGradient>
+    <linearGradient id="bow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#a9783f"/>
+      <stop offset=".5" stop-color="#e0b878"/>
+      <stop offset="1" stop-color="#7a5226"/>
+    </linearGradient>
+    <radialGradient id="stag" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#ffe9a8" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#e8c46a" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="haze" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+  </defs>
+
+  <rect width="600" height="750" fill="url(#forest)"/>
+
+  <!-- sun haze -->
+  <circle cx="415" cy="200" r="220" fill="url(#sun)"/>
+  <g stroke="#fff2be" stroke-width="30" stroke-linecap="round" opacity=".12">
+    <line x1="420" y1="0" x2="330" y2="640"/>
+    <line x1="480" y1="0" x2="420" y2="660"/>
+    <line x1="350" y1="0" x2="250" y2="620"/>
+  </g>
+
+  <!-- distant trunks -->
+  <g fill="#23402e" opacity=".75">
+    <rect x="30" y="90" width="26" height="560" rx="10"/>
+    <rect x="95" y="40" width="18" height="620" rx="8"/>
+    <rect x="520" y="60" width="30" height="600" rx="12"/>
+    <rect x="470" y="120" width="16" height="540" rx="8"/>
+    <rect x="560" y="150" width="22" height="520" rx="10"/>
+  </g>
+
+  <!-- golden stag, faint -->
+  <g transform="translate(455 388)" opacity=".55" filter="url(#soft)">
+    <circle cx="0" cy="0" r="70" fill="url(#stag)"/>
+    <g stroke="#ffe9a8" stroke-width="4" fill="none" stroke-linecap="round">
+      <path d="M-14-20c-8-24-24-36-40-40M-14-20c-4-26 4-44 16-58M-14-20c10-20 26-28 42-28M-14-20c12-12 32-16 48-10"/>
+      <path d="M-54-60l-10-16M-54-60l-18 4M2-78l-6-18M2-78l-14-8M28-48l14-14M28-48l16 2"/>
+    </g>
+    <ellipse cx="-8" cy="-6" rx="16" ry="12" fill="#ffe9a8"/>
+  </g>
+
+  <!-- mid trunks -->
+  <g>
+    <path d="M-10 750V180c0-30 26-54 48-54s44 22 44 52v572z" fill="url(#trunk)"/>
+    <path d="M518 750V150c0-28 24-50 46-50s42 20 42 48v602z" fill="url(#trunk)"/>
+    <g stroke="#2a1a10" stroke-width="3" opacity=".7">
+      <path d="M26 210v520M52 180v550M548 190v540M574 170v560"/>
+    </g>
+  </g>
+
+  <!-- canopy -->
+  <g fill="#1c3a27">
+    <ellipse cx="70" cy="80" rx="150" ry="90"/>
+    <ellipse cx="300" cy="30" rx="210" ry="90"/>
+    <ellipse cx="540" cy="90" rx="170" ry="100"/>
+  </g>
+  <g fill="#2e5a3a" opacity=".8">
+    <ellipse cx="140" cy="115" rx="120" ry="60"/>
+    <ellipse cx="430" cy="70" rx="150" ry="70"/>
+  </g>
+
+  <!-- ground -->
+  <path d="M0 640c110-30 210-30 320 0s190 26 280-6v116H0z" fill="#5f4a2a"/>
+  <path d="M0 672c130-26 230-20 330 6s190 20 270-8v80H0z" fill="#3f321f"/>
+
+  <!-- hunted trail marks -->
+  <g fill="#d9b26a" opacity=".3">
+    <circle cx="150" cy="700" r="3"/><circle cx="185" cy="686" r="2"/>
+    <circle cx="120" cy="716" r="2.4"/><circle cx="210" cy="718" r="2"/>
+  </g>
+
+  <!-- figure -->
+  <g>
+    <!-- quiver on back -->
+    <path d="M356 322l40 10-24 146-34-6z" fill="#4b3018"/>
+    <g stroke="#e3c07f" stroke-width="3">
+      <line x1="356" y1="322" x2="350" y2="292"/>
+      <line x1="368" y1="324" x2="366" y2="288"/>
+      <line x1="380" y1="327" x2="382" y2="290"/>
+    </g>
+    <g fill="#b23a2e">
+      <path d="M350 292l6 14 6-14z"/><path d="M366 288l6 14 6-14z"/><path d="M382 290l6 14 6-14z"/>
+    </g>
+
+    <!-- cloak -->
+    <path d="M300 250c-46 0-72 32-82 76-8 38-10 84-12 146l188-30c-2-52-6-88-14-116-12-44-34-76-80-76z" fill="url(#cloak)"/>
+    <!-- belt -->
+    <path d="M226 470l152-24 2 18-152 24z" fill="#3a2814"/>
+    <circle cx="300" cy="456" r="10" fill="#c9a25a"/>
+
+    <!-- torso leather -->
+    <path d="M300 250c-28 0-46 18-50 44-4 30 2 62 8 92l86-14c4-28 8-56 6-78-2-26-22-44-50-44z" fill="url(#leather)"/>
+    <g stroke="#382514" stroke-width="3" opacity=".8">
+      <path d="M276 300l56-10M276 340l62-12M280 380l58-10M284 418l54-8"/>
+    </g>
+
+    <!-- head -->
+    <ellipse cx="300" cy="218" rx="36" ry="42" fill="#d9b48c"/>
+    <!-- hair -->
+    <path d="M300 172c-32 0-48 22-46 48 2 20 10 34 10 54 0 16-6 30-14 42 16 4 28-8 32-22 6 14 12 22 18 22s12-8 18-22c4 14 16 26 32 22-8-12-14-26-14-42 0-20 8-34 10-54 2-26-14-48-46-48z" fill="#5a3a22"/>
+    <path d="M300 178c-24 0-38 16-38 38 0 10 2 18 4 26 6-16 18-26 34-26s28 10 34 26c2-8 4-16 4-26 0-22-14-38-38-38z" fill="#6d4729"/>
+    <!-- headband -->
+    <path d="M264 202c22-10 50-10 72 0l-4 12c-20-8-44-8-64 0z" fill="#3f6b3a"/>
+    <g fill="#d9b26a"><circle cx="336" cy="204" r="3"/></g>
+    <!-- face -->
+    <path d="M286 222q6 4 12 0M302 222q6 4 12 0" fill="none" stroke="#3a2414" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M294 246q6 4 12 0" fill="none" stroke="#8a4b3a" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- bow arm (left, extended) -->
+    <path d="M252 286c-42 4-74 20-102 44 8 12 22 16 36 8 28-18 50-30 76-36z" fill="url(#leather)"/>
+    <!-- draw arm (right, pulled back) -->
+    <path d="M344 292c34 6 56 22 70 46-8 12-22 14-34 6-16-14-32-26-46-34z" fill="url(#leather)"/>
+
+    <!-- bow -->
+    <path d="M148 288c-30 42-30 118 0 176" fill="none" stroke="url(#bow)" stroke-width="10" stroke-linecap="round"/>
+    <path d="M148 288c24 40 24 136 0 176" fill="none" stroke="#f2dfae" stroke-width="1.6" opacity=".8"/>
+    <!-- bowstring drawn -->
+    <path d="M150 292L340 372 150 462" fill="none" stroke="#f6edd2" stroke-width="2"/>
+    <path d="M340 372l58 0" stroke="#e8d6a8" stroke-width="3"/>
+    <path d="M340 372l34-5 0 10z" fill="#d9b26a"/>
+
+    <!-- arrow -->
+    <line x1="190" y1="372" x2="338" y2="372" stroke="#6b4a28" stroke-width="3"/>
+    <path d="M186 372l16-6v12z" fill="#cfd6dd"/>
+
+    <!-- hands -->
+    <ellipse cx="154" cy="372" rx="14" ry="16" fill="#d9b48c"/>
+    <ellipse cx="344" cy="372" rx="12" ry="14" fill="#d9b48c"/>
+    <!-- knuckle guard -->
+    <path d="M144 362q14-8 22 2" fill="none" stroke="#4b3018" stroke-width="4"/>
+
+    <!-- boots / legs hint -->
+    <path d="M252 560l-10 110 38 0 8-104z" fill="url(#leather)"/>
+    <path d="M330 552l14 118 38 0-18-116z" fill="url(#leather)"/>
+    <path d="M240 660l42 0 0 14-52 0z" fill="#2a1a10"/>
+    <path d="M344 660l44 0 0 14-54 0z" fill="#2a1a10"/>
+  </g>
+
+  <!-- foreground grass -->
+  <g stroke="#7d9a4f" stroke-width="3" stroke-linecap="round" opacity=".8">
+    <path d="M40 750c4-26 2-44-8-60M60 750c6-30 16-48 30-58M90 750c2-24-2-40-12-54"/>
+    <path d="M500 750c-4-28 0-48 12-62M530 750c-6-30-16-48-30-56M560 750c-2-22 2-38 12-50"/>
+  </g>
+  <g fill="#b23a2e" opacity=".9">
+    <circle cx="112" cy="712" r="4"/><circle cx="522" cy="700" r="4"/><circle cx="548" cy="726" r="3"/>
+  </g>
+</svg>
