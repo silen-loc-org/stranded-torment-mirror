@@ -341,7 +341,7 @@ export class Battle {
   }
 
   resolveAttack(attacker, defender) {
-    this.emit({ type: 'attack', attacker: attacker.id, target: defender.id });
+    this.emit({ type: 'attack', attacker: attacker.id, target: defender.id, range: attacker.range });
     this.damageUnit(defender, attacker.damage, { source: attacker.id });
     if (
       defender.health > 0 &&
@@ -350,7 +350,7 @@ export class Battle {
     ) {
       defender.retaliated = true;
       const back = Math.max(1, Math.floor(defender.damage / 2));
-      this.emit({ type: 'retaliate', attacker: defender.id, target: attacker.id });
+      this.emit({ type: 'retaliate', attacker: defender.id, target: attacker.id, range: defender.range });
       this.damageUnit(attacker, back, { source: defender.id });
     }
     this.checkOutcome();
@@ -877,6 +877,7 @@ export class Battle {
           ? {
               id,
               name: unit.name,
+              character: unit.character,
               team: unit.team,
               health: unit.health,
               maxHealth: unit.maxHealth,

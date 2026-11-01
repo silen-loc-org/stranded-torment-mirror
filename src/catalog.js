@@ -62,6 +62,7 @@ export const CHARACTERS = {
     range: 1,
     color: 0x8f2b3c,
     shape: 'spike',
+    portrait: 'assets/game_icons/brutal-helm.svg',
   },
   spitebound: {
     id: 'spitebound',
@@ -76,6 +77,7 @@ export const CHARACTERS = {
     range: 3,
     color: 0x7a2f86,
     shape: 'spire',
+    portrait: 'assets/game_icons/devil-mask.svg',
   },
   brute: {
     id: 'brute',
@@ -90,6 +92,7 @@ export const CHARACTERS = {
     range: 1,
     color: 0x5a1f2a,
     shape: 'brute',
+    portrait: 'assets/game_icons/horned-skull.svg',
   },
 };
 
@@ -283,8 +286,8 @@ export const ENCOUNTERS = [
     name: 'They Would Silence You',
     subtitle: 'A pair of Torment scouts block the road. Teach them what a voice is worth.',
     enemies: [
-      ['silencer', { column: 3, row: 1 }],
-      ['spitebound', { column: 5, row: 1 }],
+      ['silencer', { column: 9, row: 3 }],
+      ['spitebound', { column: 10, row: 5 }],
     ],
   },
   {
@@ -292,11 +295,11 @@ export const ENCOUNTERS = [
     name: 'Their Hatred Takes Form',
     subtitle: 'The mist thickens. A Sorrowbrute wades out of it, and arrows follow.',
     enemies: [
-      ['silencer', { column: 2, row: 1 }],
-      ['silencer', { column: 6, row: 1 }],
-      ['spitebound', { column: 3, row: 0 }],
-      ['spitebound', { column: 5, row: 0 }],
-      ['brute', { column: 4, row: 2 }],
+      ['silencer', { column: 8, row: 3 }],
+      ['silencer', { column: 10, row: 6 }],
+      ['spitebound', { column: 10, row: 1 }],
+      ['spitebound', { column: 10, row: 7 }],
+      ['brute', { column: 9, row: 4 }],
     ],
   },
   {
@@ -304,19 +307,19 @@ export const ENCOUNTERS = [
     name: 'We Will Not Submit',
     subtitle: 'The Torment sends its bulwarks. Hold the line, or be remade by it.',
     enemies: [
-      ['brute', { column: 3, row: 1 }],
-      ['brute', { column: 5, row: 2 }],
-      ['silencer', { column: 4, row: 1 }],
-      ['spitebound', { column: 2, row: 0 }],
-      ['spitebound', { column: 6, row: 0 }],
+      ['brute', { column: 9, row: 2 }],
+      ['brute', { column: 9, row: 6 }],
+      ['silencer', { column: 10, row: 4 }],
+      ['spitebound', { column: 10, row: 1 }],
+      ['spitebound', { column: 10, row: 7 }],
     ],
   },
 ];
 
 export const ALLY_STARTING_HEXES = [
-  { column: 2, row: 8 },
-  { column: 4, row: 8 },
-  { column: 6, row: 8 },
+  { column: 2, row: 2 },
+  { column: 2, row: 4 },
+  { column: 2, row: 6 },
 ];
 
 export function encounterByIndex(index) {

@@ -51,6 +51,23 @@ through `mise exec`; it defaults to `127.0.0.1:8080`.
 The folder is self-contained; serve it from any static host. `dist/` is
 gitignored and can be rebuilt at any time.
 
+## Hero models and animation
+
+The three heroine GLBs are authored procedurally with Blender 5.2. Each script
+builds the character from the shared parts in `tools/blender/hero_parts.py`,
+then `tools/blender/rig.py` adds a lightweight object-to-bone armature and
+exports Idle, Walk, Attack and Hit clips:
+
+```sh
+blender -b --factory-startup -P tools/blender/aislinn.py -- --out assets/models/aislinn.glb
+blender -b --factory-startup -P tools/blender/finella.py -- --out assets/models/finella.glb
+blender -b --factory-startup -P tools/blender/atlanta.py -- --out assets/models/atlanta.glb
+```
+
+The game clones those models, drives the Armature with `THREE.AnimationMixer`,
+and layers its procedural lunge, projectile, slash and status effects on top.
+No external character assets are required.
+
 ## How a fight works
 
 - **Initiative.** Every living unit acts once per round, ordered by initiative

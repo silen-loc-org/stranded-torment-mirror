@@ -12,6 +12,8 @@ export const MODEL_FILES = {
   shrub: 'tree-shrub.glb',
   crate: 'detail-crate.glb',
   barrel: 'barrels.glb',
+  column: 'column.glb',
+  columnDamaged: 'column-damaged.glb',
 };
 
 // Authored heroine models, loaded per unit and used instead of the procedural
@@ -25,5 +27,6 @@ export const HERO_MODEL_FILES = {
 };
 
 export const GROUND_TEXTURE = 'assets/textures_fantasy/floor_stone.png';
+export const PLATFORM_TEXTURE = 'assets/textures_fantasy/floor_stone_pattern.png';
 
 export const CASTLE_TEXTURE_DIR = 'assets/castle_objects/Models/GLB format/Textures';

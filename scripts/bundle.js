@@ -4,7 +4,7 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { CASTLE_TEXTURE_DIR, GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES } from '../src/assets.js';
+import { CASTLE_TEXTURE_DIR, GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, PLATFORM_TEXTURE } from '../src/assets.js';
 import { CARDS, CHARACTERS } from '../src/catalog.js';
 
 const root = resolve(import.meta.dir, '..');
@@ -61,6 +61,7 @@ await cp(join(root, 'styles.css'), join(dist, 'styles.css'));
 // Ship only the art the game actually references, rather than the whole kit.
 const usedAssets = new Set([
   GROUND_TEXTURE,
+  PLATFORM_TEXTURE,
   ...Object.values(CHARACTERS)
     .map((character) => character.portrait)
     .filter(Boolean),

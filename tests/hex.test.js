@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 
 import * as hex from '../src/hex.js';
 
-test('the board is nine columns by ten rows', () => {
-  assert.equal(hex.allHexes().length, 90);
-  assert.equal(hex.makeHex(9, 0), null);
+test('the board is thirteen columns by ten rows', () => {
+  assert.equal(hex.allHexes().length, 130);
+  assert.equal(hex.makeHex(13, 0), null);
   assert.equal(hex.makeHex(0, 10), null);
   assert.deepEqual(hex.makeHex(2, 3), { column: 2, row: 3 });
 });
@@ -33,10 +33,10 @@ test('a line crosses every cell between two hexes', () => {
 
 test('row centers follow the odd-row offset layout', () => {
   const even = hex.center({ column: 0, row: 0 });
-  assert.equal(even.x, -4.25);
+  assert.equal(even.x, -6.25);
   assert.ok(Math.abs(even.z + 3.8971143170299736) < 1e-9);
   const odd = hex.center({ column: 0, row: 1 });
-  assert.equal(odd.x, -3.75);
+  assert.equal(odd.x, -5.75);
   assert.ok(Math.abs(odd.z + 3.031088913245535) < 1e-9);
 });
 

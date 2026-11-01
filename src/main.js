@@ -19,6 +19,7 @@ const ui = {
   endTurn: document.querySelector('#end-turn'),
   cancelTarget: document.querySelector('#cancel-target'),
   toast: document.querySelector('#toast'),
+  unitTip: document.querySelector('#unit-tip'),
   menu: document.querySelector('#menu'),
   result: document.querySelector('#result'),
 };
@@ -36,6 +37,7 @@ const view = new BattleView(canvas);
 const state = {
   selectedCard: null,
   hover: null,
+  pointer: { x: 0, y: 0 },
   enemyWait: 0,
   key: null,
   toastTimer: null,
@@ -177,15 +179,20 @@ function renderHud(snapshot) {
       const ordinal = (ordinals.get(entry.name) ?? 0) + 1;
       ordinals.set(entry.name, ordinal);
       const label = nameCounts.get(entry.name) > 1 ? `${entry.name} ${ordinal}` : entry.name;
+      const portrait = CHARACTERS[entry.character]?.portrait;
       const classes = [
+        entry.team === 'torment' ? 'enemy' : 'ally',
         entry.id === battle.current ? 'current' : '',
         entry.health <= 0 ? 'dead' : '',
       ]
         .filter(Boolean)
         .join(' ');
       return `<li class="${classes}" title="${escapeHtml(label)}">
+        <span class="turn-portrait">
+          ${portrait ? `<img src="${portrait}" alt="" />` : ''}
+          <span class="initiative">${entry.initiative}</span>
+        </span>
         <span class="who">${escapeHtml(label)}</span>
-        <span class="initiative">${entry.initiative}</span>
       </li>`;
     })
     .join('');
@@ -338,8 +345,8 @@ function updateUi(force = false) {
   updateCursor();
 }
 
-function drainEvents() {
-  for (const event of session.drainEvents()) {
+function drainEvents(events = session.drainEvents()) {
+  for (const event of events) {
     view.handleEvent(event);
     if (event.type === 'damage') floatText(event.unit, `−${event.amount}`, 'damage');
     if (event.type === 'heal') floatText(event.unit, `+${event.amount}`, 'heal');
@@ -400,14 +407,15 @@ function transition(command) {
 }
 
 function battleCommand(command) {
+  let events;
   try {
-    session.receive({ type: 'battle', command });
+    events = session.receive({ type: 'battle', command });
   } catch (error) {
     showToast(error.message);
     return;
   }
   state.selectedCard = null;
-  drainEvents();
+  drainEvents(events);
   if (session.needsEnemyTurn()) state.enemyWait = 0.7;
   updateUi(true);
 }
@@ -441,18 +449,61 @@ function updateCursor() {
   const battle = snapshot.battle;
   if (!battle?.isPlayerTurn || !state.hover) {
     canvas.style.cursor = 'default';
+    updateUnitTip();
     return;
   }
   let actionable = false;
   if (state.selectedCard !== null) {
     actionable = battle.cardTargets(state.selectedCard).some((cell) => sameHex(cell, state.hover));
   } else {
-    const unit = battle.unitAt(state.hover);
+    const unit = session.battle?.unitAt(state.hover);
     actionable =
       (unit && unit.team !== 'allies' && snapshot.battle.attackable.includes(unit.id)) ||
       snapshot.battle.reachable.some((cell) => sameHex(cell, state.hover));
   }
   canvas.style.cursor = actionable ? 'pointer' : 'default';
+  updateUnitTip();
+}
+
+function updateUnitTip() {
+  const snapshot = session.snapshot();
+  const unit = state.hover ? session.battle?.unitAt(state.hover) : null;
+  if (snapshot.screen !== 'battle' || !unit || unit.health <= 0) {
+    ui.unitTip.classList.add('hidden');
+    return;
+  }
+
+  const statuses = [];
+  if (unit.wardRounds > 0) statuses.push(`<span class="status ward">Ward ${unit.ward}</span>`);
+  if (unit.poisonRounds > 0) statuses.push(`<span class="status poison">Poison ${unit.poison}</span>`);
+  if (unit.markedRounds > 0) statuses.push(`<span class="status marked">Marked +${unit.marked}</span>`);
+  if (unit.rooted > 0) statuses.push(`<span class="status rooted">Rooted</span>`);
+
+  const portrait = CHARACTERS[unit.character]?.portrait;
+  const ratio = Math.max(0, Math.min(1, unit.health / unit.maxHealth)) * 100;
+  ui.unitTip.className = `unit-tip ${unit.team === 'allies' ? 'ally' : 'enemy'}`;
+  ui.unitTip.innerHTML = `
+    <div class="tip-head">
+      <span class="tip-portrait">${portrait ? `<img src="${portrait}" alt="" />` : ''}</span>
+      <span class="tip-ident">
+        <strong class="tip-name">${escapeHtml(unit.name)}</strong>
+        <span class="tip-title">${escapeHtml(unit.title)}</span>
+      </span>
+    </div>
+    <div class="tip-hp"><i style="width:${ratio}%"></i></div>
+    <div class="tip-stats">
+      <span>HP <b>${unit.health}/${unit.maxHealth}</b></span>
+      <span>Range <b>${unit.range}</b></span>
+      <span>Damage <b>${unit.damage}</b></span>
+      <span>Armour <b>${unit.armor}</b></span>
+    </div>
+    ${statuses.length > 0 ? `<div class="tip-status">${statuses.join('')}</div>` : ''}`;
+
+  ui.unitTip.classList.remove('hidden');
+  const width = 238;
+  const height = ui.unitTip.offsetHeight || 132;
+  ui.unitTip.style.left = `${Math.max(14, Math.min(state.pointer.x + 20, window.innerWidth - width - 14))}px`;
+  ui.unitTip.style.top = `${Math.max(14, Math.min(state.pointer.y + 20, window.innerHeight - height - 14))}px`;
 }
 
 // -------------------------------------------------------------------- input
@@ -465,6 +516,7 @@ ui.cancelTarget.addEventListener('click', () => {
 
 canvas.addEventListener('pointermove', (event) => {
   const snapshot = session.snapshot();
+  state.pointer = { x: event.clientX, y: event.clientY };
   state.hover = snapshot.screen === 'battle' ? view.pickHex(event.clientX, event.clientY) : null;
   updateCursor();
 });
@@ -571,8 +623,7 @@ function frame(now) {
     state.enemyWait -= delta;
     if (state.enemyWait <= 0) {
       state.enemyWait = 0.7;
-      session.enemyAct();
-      drainEvents();
+      drainEvents(session.enemyAct());
       updateUi(true);
     }
   }
