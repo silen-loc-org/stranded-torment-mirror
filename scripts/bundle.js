@@ -4,7 +4,7 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { CASTLE_TEXTURE_DIR, GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, PLATFORM_TEXTURE, VILLAGE_GROUND_TEXTURE, VILLAGE_PATH_TEXTURE, VILLAGE_WATER_TEXTURE } from '../src/assets.js';
+import { CASTLE_TEXTURE_DIR, GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, PLATFORM_TEXTURE, VILLAGE_WATER_TEXTURE } from '../src/assets.js';
 import { CARDS, CHARACTERS } from '../src/catalog.js';
 
 const root = resolve(import.meta.dir, '..');
@@ -59,11 +59,11 @@ await writeFile(join(dist, 'index.html'), bundledHtml);
 await cp(join(root, 'styles.css'), join(dist, 'styles.css'));
 
 // Ship only the art the game actually references, rather than the whole kit.
+// The wood, stone and metal kit textures come along with the models. The ground
+// maps are painted at load time, so only the pond still needs a file.
 const usedAssets = new Set([
   GROUND_TEXTURE,
   PLATFORM_TEXTURE,
-  VILLAGE_GROUND_TEXTURE,
-  VILLAGE_PATH_TEXTURE,
   VILLAGE_WATER_TEXTURE,
   ...Object.values(CHARACTERS)
     .map((character) => character.portrait)
