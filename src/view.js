@@ -1123,7 +1123,7 @@ export class BattleView {
   buildHeroUnit(unit, source) {
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
-    group.rotation.y = unit.team === 'allies' ? Math.PI / 2 : -Math.PI / 2;
+    group.rotation.y = -Math.PI / 2;
 
     // A soft contact shadow grounds the model on the lit tiles.
     const shadow = new THREE.Mesh(
