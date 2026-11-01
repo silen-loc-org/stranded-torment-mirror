@@ -209,9 +209,9 @@ function runeTexture(size = 512) {
 // column. Scale it down so the walls read as a wall around the field rather than
 // a rim on top of it, and give the courtyard room to breathe. The field runs
 // left to right, so the walls are wider than they are deep.
-const CASTLE_SCALE = 0.8;
-const WALLS_ACROSS = 21; // segments along the long north and south walls; odd, so the gate sits centred
-const WALLS_DEEP = 15; // segments along the short east and west walls
+const CASTLE_SCALE = 0.5;
+const WALLS_ACROSS = 33; // segments along the long north and south walls; odd, so the gate sits centred
+const WALLS_DEEP = 24; // segments along the short east and west walls
 
 export class BattleView {
   constructor(canvas) {
