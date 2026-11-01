@@ -6,7 +6,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 const rootArgument = process.argv[2];
 const root = rootArgument ? resolve(rootArgument) : resolve(import.meta.dir, '..');
 const hostname = process.env.HOST ?? '127.0.0.1';
-const port = Number(process.env.PORT ?? 8080);
+const port = Number(process.env.PORT ?? 9999);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

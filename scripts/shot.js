@@ -323,7 +323,7 @@ function parseArgs(argv) {
     timeout: 30_000,
     seed: 1234,
     host: process.env.HOST ?? '127.0.0.1',
-    port: Number(process.env.PORT ?? 8080),
+    port: Number(process.env.PORT ?? 9999),
     headed: false,
     server: true,
     full: false,
@@ -414,7 +414,7 @@ Options
       --headed         use a real window (GPU rendering)
       --full           capture the full scrollable page
       --no-server      reuse an already running server
-      --port <n>       dev server port (default 8080)
+      --port <n>       dev server port (default 9999)
       --strict         fail on console errors as well as page errors
       --quiet          only print on failure
   -n                   alias for --frames

@@ -22,10 +22,10 @@ The dev host and port live in `mise.toml` under `[env]`:
 ```toml
 [env]
 HOST = "127.0.0.1"
-PORT = "8080"
+PORT = "9999"
 ```
 
-Open <http://127.0.0.1:8080> (or `http://localhost:8080`). Change `PORT` there if
+Open <http://127.0.0.1:9999> (or `http://localhost:9999`). Change `PORT` there if
 the port is taken. Three.js is vendored under `vendor/`, so the game does not
 download anything at runtime. All art comes from the bundled `assets/`
 folder. The browser runs the same ES modules that Bun checks; nothing is bundled
@@ -39,7 +39,7 @@ bun run serve:dist
 ```
 
 `serve:dist` also honours `HOST` and `PORT` from the mise environment when run
-through `mise exec`; it defaults to `127.0.0.1:8080`.
+through `mise exec`; it defaults to `127.0.0.1:9999`.
 
 `bun run bundle` writes a deployable `dist/`:
 
@@ -197,7 +197,7 @@ a battle's shuffle and AI deterministic. `window.torment` exposes the session,
 view, and `start` / `transition` / `command` / `refresh` helpers for ad-hoc
 automation.
 
-Open <http://127.0.0.1:8080/tools/model-gallery.html> to browse every GLB under
+Open <http://127.0.0.1:9999/tools/model-gallery.html> to browse every GLB under
 `assets/` as labelled thumbnails with triangle counts and dimensions; `?q=`
 filters it. It is a dev page, not part of the bundle.
 
