@@ -71,6 +71,10 @@ gitignored and can be rebuilt at any time.
   the deck runs out. Cards cost 1–3 fervor.
 - **Winning.** Break every Torment unit to win. If every heroine falls the
   encounter is lost. A battle that lasts 20 rounds is a draw.
+- **Enemy tactics.** The Torment hunts as a pack: it focuses the heroine it can
+  most easily kill, finishes one a blow would break, values dangerous heroines
+  over harmless ones, and never passes up an attack it can reach. Ranged enemies
+  back off to the far edge of their range instead of trading blows in melee.
 
 Damage is reduced by armour and by wards; Hunter's Mark adds bonus damage after
 mitigation; poison ignores armour. Cards can also root, haste, heal, teleport,
@@ -145,8 +149,8 @@ bun run check
 ```
 
 The tests cover initiative order, movement blocking, attacks and retaliation,
-every card effect, deck reshuffling, victory/defeat, enemy pathing, and session
-progression.
+every card effect, deck reshuffling, victory/defeat, enemy targeting and
+pathing, and session progression.
 
 ## Tooling
 

@@ -299,6 +299,13 @@ test('defeat is declared when the last heroine falls', () => {
   assert.equal(battle.outcome, 'defeat');
 });
 
+function skipToEnemyTurn(battle) {
+  for (let guard = 0; guard < 10 && !battle.needsEnemyTurn(); guard += 1) {
+    battle.receive({ type: 'endTurn' });
+  }
+  assert.equal(battle.needsEnemyTurn(), true, 'the enemy should be acting');
+}
+
 test('an enemy advances toward the nearest heroine and attacks in range', () => {
   const battle = duel('aislinn', 'brute', { column: 2, row: 8 }, { column: 2, row: 5 });
   battle.receive({ type: 'endTurn' });
@@ -309,6 +316,125 @@ test('an enemy advances toward the nearest heroine and attacks in range', () => 
   assert.equal(brute.hex.row, 7, 'two movement points carry the brute to the front row');
   assert.equal(hexDistance(brute.hex, aislinn.hex), 1);
   assert.equal(aislinn.health, 132, '20 damage minus 2 armour');
+});
+
+test('enemies focus the wounded heroine they can reach', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 2, 8), unitSpec('finella', 6, 8)],
+    [unitSpec('silencer', 4, 6)],
+  );
+  const aislinn = battle.units.find((unit) => unit.name === 'Aislinn');
+  const finella = battle.units.find((unit) => unit.name === 'Finella');
+  aislinn.health = 20;
+
+  skipToEnemyTurn(battle);
+  battle.runEnemyTurn();
+
+  assert.ok(aislinn.health < 20, 'the wounded heroine is the preferred target');
+  assert.equal(finella.health, finella.maxHealth, 'the healthy heroine is ignored');
+});
+
+test('ranged enemies back off to the far edge of their range', () => {
+  const battle = duel('finella', 'spitebound', { column: 4, row: 8 }, { column: 4, row: 7 });
+  const finella = battle.units.find((unit) => unit.name === 'Finella');
+  const spitebound = battle.units.find((unit) => unit.team === 'torment');
+
+  skipToEnemyTurn(battle);
+  battle.runEnemyTurn();
+
+  assert.equal(
+    hexDistance(spitebound.hex, finella.hex),
+    spitebound.range,
+    'the archer retreats to the far edge of its range instead of staying in melee',
+  );
+  assert.ok(finella.health < finella.maxHealth, 'the archer still attacks after repositioning');
+});
+
+test('enemies finish a heroine when one blow would break her', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 4, 8), unitSpec('finella', 4, 6)],
+    [unitSpec('brute', 4, 7)],
+  );
+  const aislinn = battle.units.find((unit) => unit.name === 'Aislinn');
+  const finella = battle.units.find((unit) => unit.name === 'Finella');
+  aislinn.health = 18; // 20 damage minus 2 armour is exactly lethal
+  finella.health = 17; // 20 damage minus 4 armour would leave her standing
+
+  skipToEnemyTurn(battle);
+  battle.runEnemyTurn();
+
+  assert.equal(aislinn.health, 0, 'the killable heroine is finished');
+  assert.equal(finella.health, 17, 'the blow is not wasted on a survivor');
+});
+
+test('an enemy strikes from reach instead of chasing a distant wounded heroine', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 4, 7), unitSpec('finella', 4, 1)],
+    [unitSpec('silencer', 4, 6)],
+  );
+  const aislinn = battle.units.find((unit) => unit.name === 'Aislinn');
+  const finella = battle.units.find((unit) => unit.name === 'Finella');
+  finella.health = 20;
+
+  skipToEnemyTurn(battle);
+  const silencer = battle.currentUnit();
+  const position = { ...silencer.hex };
+  battle.runEnemyTurn();
+
+  assert.deepEqual(silencer.hex, position, 'the enemy does not walk away from a free hit');
+  assert.ok(aislinn.health < aislinn.maxHealth, 'the reachable heroine is attacked');
+  assert.equal(finella.health, 20, 'the distant wounded heroine is ignored this turn');
+});
+
+test('a ranged enemy holds the edge of its range instead of shuffling', () => {
+  const battle = duel('finella', 'spitebound', { column: 4, row: 8 }, { column: 4, row: 5 });
+  const spitebound = battle.units.find((unit) => unit.team === 'torment');
+  const position = { ...spitebound.hex };
+
+  for (let turn = 0; turn < 3; turn += 1) {
+    skipToEnemyTurn(battle);
+    battle.runEnemyTurn();
+    assert.deepEqual(spitebound.hex, position, 'a firing position at maximum range is kept');
+  }
+});
+
+test('a ranged enemy leaves melee reach without losing its target', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 4, 9), unitSpec('finella', 5, 6)],
+    [unitSpec('spitebound', 4, 6)],
+  );
+  const aislinn = battle.units.find((unit) => unit.name === 'Aislinn');
+  const finella = battle.units.find((unit) => unit.name === 'Finella');
+  const spitebound = battle.units.find((unit) => unit.team === 'torment');
+
+  skipToEnemyTurn(battle);
+  battle.runEnemyTurn();
+
+  assert.equal(
+    hexDistance(spitebound.hex, aislinn.hex),
+    spitebound.range,
+    'the archer stays at the far edge of its range',
+  );
+  assert.ok(hexDistance(spitebound.hex, finella.hex) > 1, 'and out of the assassin’s melee reach');
+  assert.ok(aislinn.health < aislinn.maxHealth, 'the repositioned archer still fires');
+});
+
+test('an enemy paths around a blocking unit instead of stalling', () => {
+  const battle = battleWith(
+    [unitSpec('aislinn', 4, 5)],
+    [unitSpec('brute', 4, 8), unitSpec('brute', 4, 7)],
+  );
+  const aislinn = battle.units.find((unit) => unit.name === 'Aislinn');
+  const acting = battle.unitAt({ column: 4, row: 8 });
+  const blocker = battle.unitAt({ column: 4, row: 7 });
+
+  skipToEnemyTurn(battle);
+  assert.equal(battle.currentUnit().id, acting.id, 'the unblocked brute acts first');
+  battle.runEnemyTurn();
+
+  assert.equal(hexDistance(acting.hex, aislinn.hex), 1, 'the brute routes around its ally');
+  assert.deepEqual(blocker.hex, { column: 4, row: 7 }, 'the blocker stays put');
+  assert.ok(aislinn.health < aislinn.maxHealth, 'the detour still ends in an attack');
 });
 
 // ------------------------------------------------------------------- session
@@ -368,6 +494,32 @@ test('every encounter builds a legal battle with the three heroines', () => {
   }
 });
 
+function playSimpleTurn(battle) {
+  const unit = battle.currentUnit();
+  const targets = battle.attackTargets(unit);
+  if (targets.length > 0) {
+    battle.receive({ type: 'attack', target: targets[0].id });
+    return;
+  }
+  const enemies = battle.livingUnits('torment');
+  const nearest = enemies.reduce((best, enemy) =>
+    hexDistance(unit.hex, enemy.hex) < hexDistance(unit.hex, best.hex) ? enemy : best,
+  );
+  const reachable = battle.reachable(unit);
+  let destination = null;
+  let bestDistance = hexDistance(unit.hex, nearest.hex);
+  for (const key of reachable.keys()) {
+    const cell = fromKey(key);
+    const gap = hexDistance(cell, nearest.hex);
+    if (gap < bestDistance) {
+      bestDistance = gap;
+      destination = cell;
+    }
+  }
+  if (destination) battle.receive({ type: 'move', to: destination });
+  else battle.receive({ type: 'endTurn' });
+}
+
 test('a whole encounter can be played to a result without stalling', () => {
   const battle = new Battle(battleSpec(0), 3);
   for (let step = 0; step < 400 && !battle.outcome; step += 1) {
@@ -375,31 +527,49 @@ test('a whole encounter can be played to a result without stalling', () => {
       battle.runEnemyTurn();
       continue;
     }
-    const unit = battle.currentUnit();
-    const targets = battle.attackTargets(unit);
-    if (targets.length > 0) {
-      battle.receive({ type: 'attack', target: targets[0].id });
-      continue;
-    }
-    const enemies = battle.livingUnits('torment');
-    const nearest = enemies.reduce((best, enemy) =>
-      hexDistance(unit.hex, enemy.hex) < hexDistance(unit.hex, best.hex) ? enemy : best,
-    );
-    const reachable = battle.reachable(unit);
-    let destination = null;
-    let bestDistance = hexDistance(unit.hex, nearest.hex);
-    for (const key of reachable.keys()) {
-      const cell = fromKey(key);
-      const gap = hexDistance(cell, nearest.hex);
-      if (gap < bestDistance) {
-        bestDistance = gap;
-        destination = cell;
-      }
-    }
-    if (destination) battle.receive({ type: 'move', to: destination });
-    else battle.receive({ type: 'endTurn' });
+    playSimpleTurn(battle);
   }
   assert.ok(battle.outcome, 'the battle should settle within the round limit');
+});
+
+test('enemy turns always take an available attack across many seeds', () => {
+  for (let encounter = 0; encounter < 3; encounter += 1) {
+    for (let seed = 1; seed <= 12; seed += 1) {
+      const battle = new Battle(battleSpec(encounter), seed);
+      let enemyTurns = 0;
+      for (let step = 0; step < 600 && !battle.outcome; step += 1) {
+        if (!battle.needsEnemyTurn()) {
+          playSimpleTurn(battle);
+          continue;
+        }
+        const unit = battle.currentUnit();
+        const couldAttack = battle.attackTargets(unit).length > 0;
+        const before = { ...unit.hex };
+        const events = battle.runEnemyTurn();
+        enemyTurns += 1;
+        const attacked = events.some((event) => event.type === 'attack');
+        const moved = events.some((event) => event.type === 'move');
+        if (couldAttack) {
+          assert.equal(
+            attacked,
+            true,
+            `${unit.name} passed up an attack (encounter ${encounter}, seed ${seed})`,
+          );
+        }
+        if (moved) {
+          assert.ok(
+            hexDistance(before, unit.hex) > 0,
+            `${unit.name} spent a turn moving in place (encounter ${encounter}, seed ${seed})`,
+          );
+        }
+      }
+      assert.ok(
+        battle.outcome,
+        `encounter ${encounter} seed ${seed} did not settle`,
+      );
+      assert.ok(enemyTurns > 0, 'the Torment should get a turn');
+    }
+  }
 });
 
 test('simultaneous elimination is a draw, not a victory', () => {

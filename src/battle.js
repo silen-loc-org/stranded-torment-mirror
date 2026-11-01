@@ -14,6 +14,27 @@ export const FERVOR_PER_TURN = 2;
 export const HAND_START = 3;
 export const HAND_MAX = 6;
 
+// Weights for the Torment's targeting and positioning. Keeping them together
+// makes the tactics legible and keeps balance tuning in one place.
+const ENEMY_TACTICS = Object.freeze({
+  wounded: 600, // reward finishing a heroine who is already hurt
+  hitsToKill: 10, // prefer the heroine that takes fewest blows to break
+  threatDamage: 7, // dangerous heroines are worth removing early
+  threatRange: 5, // reach makes a heroine more dangerous
+  armor: 9, // tough heroines are less attractive targets
+  ward: 8,
+  distance: 12, // per hex from the cell being judged
+  reach: 1200, // never pass up a hit this turn
+  kill: 2600, // finish a heroine when the blow would land
+  retaliation: 3, // per point of expected counter-damage
+  attack: 10000, // a cell that can attack beats one that cannot
+  kite: 22, // per hex inside a ranged unit's reach
+  meleeExposure: 16, // per adjacent melee heroine a ranged unit backs into
+  approach: 100, // per hex of walking distance
+  moveCost: 2,
+  hysteresis: 6, // only reposition for a meaningful gain
+});
+
 export class BattleError extends Error {
   constructor(message) {
     super(message);
@@ -624,8 +645,75 @@ export class Battle {
 
   // ------------------------------------------------------------------ enemy
 
-  /** Distance from a hex to every hex reachable by walking, avoiding units. */
-  distanceMap(start) {
+  /** Damage this unit can expect to deal after armour, wards, and marks. */
+  expectedDamage(unit, target) {
+    const mitigated = Math.max(1, unit.damage - target.armor - target.ward);
+    return Math.max(1, mitigated + target.marked);
+  }
+
+  /** Blows this unit needs to break the target, at least one. */
+  hitsToKill(unit, target) {
+    return Math.ceil(target.health / this.expectedDamage(unit, target));
+  }
+
+  /**
+   * Value of landing one hit on a heroine from a given cell. Wounded heroines
+   * are worth finishing, dangerous ones are worth removing early, and tough or
+   * warded ones are less attractive. A blow that would kill is decisive, while
+   * a survivor's counter-attack counts against the trade.
+   */
+  enemyAttackScore(unit, target, from = unit.hex) {
+    const damage = this.expectedDamage(unit, target);
+    const gap = hex.distance(from, target.hex);
+    const wounded = 1 - target.health / target.maxHealth;
+    let score =
+      wounded * ENEMY_TACTICS.wounded -
+      this.hitsToKill(unit, target) * ENEMY_TACTICS.hitsToKill +
+      target.damage * ENEMY_TACTICS.threatDamage +
+      target.range * ENEMY_TACTICS.threatRange -
+      target.armor * ENEMY_TACTICS.armor -
+      target.ward * ENEMY_TACTICS.ward -
+      gap * ENEMY_TACTICS.distance;
+    if (damage >= target.health) {
+      score += ENEMY_TACTICS.kill;
+    } else if (gap <= target.range && !target.retaliated) {
+      const back = Math.max(1, Math.floor(target.damage / 2) - unit.armor - unit.ward);
+      score -= back * ENEMY_TACTICS.retaliation;
+    }
+    return score;
+  }
+
+  /**
+   * How much an enemy wants to hunt a heroine from where it stands. A target it
+   * can reach and strike this turn gets a large bonus, so an enemy never walks
+   * past a hit it could take.
+   */
+  enemyTargetScore(unit, target, { from = unit.hex, inReach = false } = {}) {
+    let score = this.enemyAttackScore(unit, target, from);
+    if (inReach) score += ENEMY_TACTICS.reach;
+    return score;
+  }
+
+  /** The heroine this enemy should hunt: the most valuable one it can reach. */
+  chooseEnemyTarget(unit, costs) {
+    const reach = [...costs.keys()].map(hex.fromKey);
+    let best = null;
+    let bestScore = -Infinity;
+    for (const target of this.livingUnits('allies')) {
+      const inReach =
+        hex.distance(unit.hex, target.hex) <= unit.range ||
+        reach.some((cell) => hex.distance(cell, target.hex) <= unit.range);
+      const score = this.enemyTargetScore(unit, target, { inReach });
+      if (score > bestScore || (score === bestScore && best && target.id < best.id)) {
+        best = target;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  /** Walking distance from a hex to every open hex, treating units but `exceptId` as walls. */
+  distanceMap(start, exceptId = null) {
     const distances = new Map([[hex.key(start), 0]]);
     const queue = [start];
     for (let index = 0; index < queue.length; index += 1) {
@@ -634,7 +722,7 @@ export class Battle {
       if (distance >= 20) continue;
       for (const next of hex.neighbors(current)) {
         const nextKey = hex.key(next);
-        if (distances.has(nextKey) || this.occupied(next)) continue;
+        if (distances.has(nextKey) || this.occupied(next, exceptId)) continue;
         distances.set(nextKey, distance + 1);
         queue.push(next);
       }
@@ -642,51 +730,107 @@ export class Battle {
     return distances;
   }
 
+  /**
+   * Score one reachable cell. A cell that can strike a heroine is worth far
+   * more than one that cannot; otherwise the cell is ranked by walking distance
+   * toward the chosen target. The best victim is returned with the score so the
+   * plan and the attack always agree.
+   */
+  enemyStepScore(unit, cell, cost, approach, approachMap, canWalk) {
+    const allies = this.livingUnits('allies');
+    // A ranged unit that backs into a melee heroine is not really retreating.
+    const exposed =
+      unit.range > 1
+        ? allies.filter(
+            (other) => other.range === 1 && hex.distance(cell, other.hex) === 1,
+          ).length
+        : 0;
+    let victim = null;
+    let hit = -Infinity;
+    for (const ally of allies) {
+      const gap = hex.distance(cell, ally.hex);
+      if (gap > unit.range) continue;
+      let value = this.enemyAttackScore(unit, ally, cell);
+      if (unit.range > 1) {
+        // Kite toward the far edge of the range instead of trading in melee.
+        value -= Math.abs(gap - unit.range) * ENEMY_TACTICS.kite;
+        value -= exposed * ENEMY_TACTICS.meleeExposure;
+      }
+      if (value > hit) {
+        hit = value;
+        victim = ally;
+      }
+    }
+    if (victim) {
+      return {
+        score: ENEMY_TACTICS.attack + hit - cost * ENEMY_TACTICS.moveCost,
+        victim,
+      };
+    }
+
+    if (canWalk) {
+      const walk = approachMap.get(hex.key(cell));
+      // Do not step into a pocket the target cannot be reached from while a
+      // real path exists; standing still is better than oscillating in a dead
+      // end.
+      if (walk === undefined) return { score: -Infinity, victim: null };
+      return {
+        score: -walk * ENEMY_TACTICS.approach - cost * ENEMY_TACTICS.moveCost,
+        victim: null,
+      };
+    }
+    return {
+      score: -hex.distance(cell, approach.hex) * ENEMY_TACTICS.approach -
+        cost * ENEMY_TACTICS.moveCost,
+      victim: null,
+    };
+  }
+
+  /**
+   * Pick the best cell this enemy can reach and the heroine it should hit from
+   * there. Ranged attackers prefer the far edge of their range, melee units
+   * close along a walkable path, and a small hysteresis keeps an enemy from
+   * shuffling between cells that are effectively equivalent.
+   */
+  chooseEnemyStep(unit, costs) {
+    const approach = this.chooseEnemyTarget(unit, costs);
+    const stay = { cell: { ...unit.hex }, cost: 0 };
+    if (!approach) return { ...stay, victim: null };
+
+    const approachMap = this.distanceMap(approach.hex, unit.id);
+    const canWalk = approachMap.has(hex.key(unit.hex));
+    const stayScore = this.enemyStepScore(unit, stay.cell, 0, approach, approachMap, canWalk);
+    let best = { ...stay, ...stayScore };
+    for (const [key, cost] of costs) {
+      const cell = hex.fromKey(key);
+      if (hex.sameHex(cell, unit.hex)) continue;
+      const scored = this.enemyStepScore(unit, cell, cost, approach, approachMap, canWalk);
+      if (scored.score > best.score) best = { cell, cost, ...scored };
+    }
+
+    if (best.cost > 0 && best.score - stayScore.score <= ENEMY_TACTICS.hysteresis) {
+      return { ...stay, ...stayScore };
+    }
+    return best;
+  }
+
   runEnemyTurn() {
     if (this.outcome) return [];
     const unit = this.currentUnit();
     if (!unit || unit.team === 'allies') return [];
 
-    const target = this.livingUnits('allies')
-      .map((ally) => ({ ally, gap: hex.distance(unit.hex, ally.hex) }))
-      .sort((left, right) => left.gap - right.gap || left.ally.id - right.ally.id)
-      .at(0)?.ally;
-
-    if (!target) {
-      this.endTurn();
-      return this.drainEvents();
-    }
-
-    const distances = this.distanceMap(target.hex);
-    for (let guard = 0; guard < 24; guard += 1) {
-      if (unit.movementLeft <= 0) break;
-      if (hex.distance(unit.hex, target.hex) <= unit.range) break;
-      const here = distances.get(hex.key(unit.hex)) ?? Infinity;
-      const options = hex
-        .neighbors(unit.hex)
-        .filter((cell) => {
-          if (this.occupied(cell, unit.id)) return false;
-          const distance = distances.get(hex.key(cell));
-          return distance !== undefined && distance < here;
-        })
-        .sort(
-          (left, right) =>
-            (distances.get(hex.key(left)) ?? Infinity) -
-              (distances.get(hex.key(right)) ?? Infinity) ||
-            left.column - right.column ||
-            left.row - right.row,
-        );
-      if (options.length === 0) break;
+    const costs = this.reachable(unit);
+    const step = this.chooseEnemyStep(unit, costs);
+    if (step.cost > 0) {
       const from = { ...unit.hex };
-      unit.hex = { ...options[0] };
-      unit.movementLeft -= 1;
+      unit.hex = { ...step.cell };
+      unit.movementLeft -= step.cost;
       this.emit({ type: 'move', unit: unit.id, from, to: { ...unit.hex } });
-      this.log(`${unit.name} advances.`);
+      this.log(`${unit.name} takes position.`);
     }
-
-    if (hex.distance(unit.hex, target.hex) <= unit.range) {
+    if (step.victim) {
       unit.hasActed = true;
-      this.resolveAttack(unit, target);
+      this.resolveAttack(unit, step.victim);
     }
     if (!this.outcome) this.endTurn();
     return this.drainEvents();
