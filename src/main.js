@@ -1,7 +1,10 @@
-// Application shell: session flow, DOM overlay UI, and input wiring.
+// Application shell: title and village menus, session flow, DOM overlay UI, and
+// input wiring.
 
-import { CHARACTERS, HEROINE_IDS } from './catalog.js';
+import { CARDS, CHARACTERS, HEROINE_IDS, RECRUIT_HONOR, STARTING_CARDS, cardPrice } from './catalog.js';
 import { sameHex } from './hex.js';
+import { GOLD_PER_VICTORY, marketCards } from './profile.js';
+import { SAVE_SLOTS, readSlot, writeSlot } from './saves.js';
 import { Session } from './session.js';
 import { BattleView } from './view.js';
 
@@ -10,6 +13,8 @@ const ui = {
   topbar: document.querySelector('#topbar'),
   encounterName: document.querySelector('#encounter-name'),
   roundChip: document.querySelector('#round-chip'),
+  saveBattle: document.querySelector('#save-battle'),
+  leaveBattle: document.querySelector('#leave-battle'),
   turnOrder: document.querySelector('#turn-order'),
   chronicle: document.querySelector('#chronicle'),
   log: document.querySelector('#log'),
@@ -20,8 +25,10 @@ const ui = {
   cancelTarget: document.querySelector('#cancel-target'),
   toast: document.querySelector('#toast'),
   unitTip: document.querySelector('#unit-tip'),
+  title: document.querySelector('#title'),
   menu: document.querySelector('#menu'),
   result: document.querySelector('#result'),
+  dialog: document.querySelector('#dialog'),
 };
 
 // A `?seed=` query parameter makes a battle reproducible for screenshots and
@@ -41,11 +48,15 @@ const state = {
   enemyWait: 0,
   key: null,
   toastTimer: null,
+  // The heroine picked on the new-game screen, and whether that screen is open.
+  choosing: false,
+  starter: 'aislinn',
+  // An open village or save panel: 'shop', 'hall', 'save' or 'load'.
+  dialog: null,
 };
 
-const ROMAN = ['I', 'II', 'III'];
 const OUTCOME_TEXT = {
-  victory: 'The Torment breaks before you. The road ahead is yours.',
+  victory: 'The Torment breaks before you. The gate holds.',
   defeat: 'The mist closes over the fallen. The Torment endures — for now.',
   draw: 'Neither side yields. The Torment withdraws into the dark.',
 };
@@ -60,7 +71,9 @@ window.torment = {
   start: (index) => startEncounter(index),
   transition: (command) => transition(command),
   command: (command) => battleCommand(command),
+  open: (kind) => openDialog(kind),
   refresh: () => updateUi(true),
+  cards: CARDS.map((card) => ({ id: card.id, heroine: card.heroine })),
 };
 
 const escapeHtml = (value) =>
@@ -69,6 +82,8 @@ const escapeHtml = (value) =>
     (character) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
   );
+
+const cardName = (id) => CARDS.find((card) => card.id === id)?.name ?? id;
 
 /**
  * Turn a unit's 0xRRGGBB colour into the CSS custom properties the hand uses,
@@ -110,82 +125,189 @@ async function boot() {
 // ---------------------------------------------------------------- UI drawing
 
 function render(snapshot) {
-  const hasBattle = Boolean(snapshot.battle);
-  ui.topbar.classList.toggle('hidden', !hasBattle);
-  ui.chronicle.classList.toggle('hidden', !hasBattle);
-  ui.handPanel.classList.toggle('hidden', !hasBattle || snapshot.screen === 'result');
-  ui.menu.classList.toggle('hidden', snapshot.screen !== 'menu');
-  ui.result.classList.toggle('hidden', snapshot.screen !== 'result');
+  const screen = snapshot.screen;
+  const inBattle = Boolean(snapshot.battle);
+  ui.topbar.classList.toggle('hidden', !inBattle);
+  ui.chronicle.classList.toggle('hidden', !inBattle);
+  ui.handPanel.classList.toggle('hidden', !inBattle || screen === 'result');
+  ui.saveBattle.classList.toggle('hidden', screen !== 'battle');
+  ui.leaveBattle.classList.toggle('hidden', screen !== 'battle');
+  ui.title.classList.toggle('hidden', screen !== 'title');
+  ui.menu.classList.toggle('hidden', screen !== 'village');
+  ui.result.classList.toggle('hidden', screen !== 'result');
 
-  if (snapshot.screen === 'menu') {
-    renderMenu(snapshot);
-  }
-  if (hasBattle) {
-    renderHud(snapshot);
-  }
-  if (snapshot.screen === 'result') {
-    renderResult(snapshot);
-  }
+  if (screen === 'title') renderTitle();
+  if (screen === 'village') renderVillage(snapshot);
+  if (inBattle) renderHud(snapshot);
+  if (screen === 'result') renderResult(snapshot);
+  renderDialog(snapshot);
 }
 
-function renderMenu(snapshot) {
-  const heroines = HEROINE_IDS.map((id, position) => {
+/** Heroine rules text, shared by the title screen and the village notice. */
+function rulesHtml() {
+  return `
+    <ul>
+      <li><b>Initiative.</b> Units act once per round, fastest first. The turn order is shown at the top.</li>
+      <li><b>Move.</b> Green hexes are reachable with the active heroine's remaining movement. Click one to move; movement does not end the turn.</li>
+      <li><b>Act.</b> Red hexes hold enemies in attack range. Click one for a basic attack, or click a card to play an ability. Attacking or playing a card ends the turn.</li>
+      <li><b>Cards.</b> Each heroine fights with the cards she owns. She starts a battle with three in hand and draws one at the start of each of her turns. Cards cost fervor: +2 at the start of her turn, maximum 6.</li>
+      <li><b>Cards with a target.</b> Click the card, then click a highlighted hex. Press <b>Esc</b> or right-click to cancel. Self-only cards play immediately.</li>
+      <li><b>Retaliation.</b> A surviving defender strikes back once per round for half its damage.</li>
+      <li><b>Winning.</b> Break every Torment unit. If every heroine falls, the battle is lost. After 20 rounds the battle is a draw.</li>
+      <li><b>Honor and gold.</b> Every Torment unit you break pays honor and gold, even in defeat. A victory adds gold. Honor recruits heroines in the hall; gold buys cards in the market.</li>
+      <li><b>Keys.</b> <b>1–6</b> pick a card, <b>Space</b> ends the turn, <b>Esc</b> cancels aiming.</li>
+    </ul>`;
+}
+
+function heroineRow(id) {
+  const character = CHARACTERS[id];
+  return `<span class="party-chip">
+    <span class="chip-portrait"><img src="${character.portrait}" alt="" /></span>
+    <span class="chip-name">${escapeHtml(character.name)}</span>
+  </span>`;
+}
+
+function renderTitle() {
+  if (state.choosing) {
+    ui.title.innerHTML = chooseHtml();
+    ui.title.querySelectorAll('[data-starter]').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.starter = button.dataset.starter;
+        updateUi(true);
+      });
+    });
+    ui.title.querySelector('[data-action="back"]').addEventListener('click', () => {
+      state.choosing = false;
+      updateUi(true);
+    });
+    ui.title.querySelector('[data-action="begin"]').addEventListener('click', () => {
+      state.choosing = false;
+      transition({ type: 'newGame', starter: state.starter });
+    });
+    return;
+  }
+
+  ui.title.innerHTML = `
+    <section class="title-page">
+      <p class="eyebrow">Bala's Rest · the last wall on the lake road</p>
+      <h1>Torment</h1>
+      <p class="village-lede">
+        The wall is the border. Beyond it, the mist is gathering; below it, the village
+        keeps its lamps lit. Hold the gate.
+      </p>
+      <nav class="title-menu" aria-label="Main menu">
+        <button class="btn primary" type="button" data-action="new">New game</button>
+        <button class="btn" type="button" data-action="load">Load game</button>
+        <button class="btn ghost" type="button" data-action="rules" aria-expanded="false" aria-controls="title-rules">How to fight</button>
+      </nav>
+      <div class="title-rules notice-panel" id="title-rules" hidden>${rulesHtml()}</div>
+    </section>`;
+
+  ui.title.querySelector('[data-action="new"]').addEventListener('click', () => {
+    state.choosing = true;
+    updateUi(true);
+  });
+  ui.title.querySelector('[data-action="load"]').addEventListener('click', () => openDialog('load'));
+  bindRulesToggle(ui.title);
+}
+
+function chooseHtml() {
+  const cards = HEROINE_IDS.map((id) => {
     const character = CHARACTERS[id];
+    const chosen = id === state.starter;
     return `
-      <button class="heroine-chip" type="button" data-heroine="${id}"
-        aria-pressed="${position === 0}" title="${escapeHtml(`${character.name} · ${character.title}`)}">
-        <span class="chip-portrait"><img src="${character.portrait}" alt="" /></span>
-        <span class="chip-name">${escapeHtml(character.name)}</span>
+      <button class="choose-card" type="button" data-starter="${id}" aria-pressed="${chosen}">
+        <span class="choose-portrait"><img src="${character.portrait}" alt="" /></span>
+        <span class="choose-ident">
+          <strong>${escapeHtml(character.name)}</strong>
+          <span>${escapeHtml(character.title)}</span>
+        </span>
+        <p>${escapeHtml(character.blurb)}</p>
+        <span class="choose-stats">${character.health} HP · ${character.damage} DMG · ${character.movement} MOVE · ${character.range} RANGE</span>
+        <span class="choose-cards">Starts with ${STARTING_CARDS[id].map((cardId) => escapeHtml(cardName(cardId))).join(', ')}</span>
       </button>`;
   }).join('');
 
-  const markers = snapshot.encounters
-    .map((encounter) => {
-      const locked = encounter.index >= snapshot.unlocked;
-      const approach = encounter.approach ?? ROMAN[encounter.index];
-      const detail = locked
-        ? 'Sealed until the previous battle is won.'
-        : encounter.subtitle;
-      return `
-        <button class="wall-marker" type="button" data-encounter="${encounter.index}"
-          data-marker="${encounter.index}"
-          aria-label="${escapeHtml(`${approach}. ${encounter.name}. ${detail}`)}"
-          ${locked ? 'disabled' : ''}>
-          <span class="marker-plaque">
-            <span class="marker-head">
-              <span class="marker-roman">${ROMAN[encounter.index]}</span>
-              <span class="marker-approach">${escapeHtml(approach)}</span>
-              ${locked ? '<span class="marker-lock">Sealed</span>' : ''}
-            </span>
-            <span class="marker-detail">
-              <strong>${escapeHtml(encounter.name)}</strong>
-              <small>${escapeHtml(detail)}</small>
-              <span class="marker-foes">${encounter.enemies} foes at the wall</span>
-            </span>
-          </span>
-        </button>`;
-    })
-    .join('');
+  return `
+    <section class="title-page choose-page">
+      <p class="eyebrow">New game</p>
+      <h1 class="choose-title">Choose who holds the gate first</h1>
+      <p class="village-lede">
+        The other two can join you later in the village hall, for honor earned by breaking the Torment.
+      </p>
+      <div class="choose-row">${cards}</div>
+      <div class="title-menu">
+        <button class="btn ghost" type="button" data-action="back">Back <kbd>Esc</kbd></button>
+        <button class="btn primary" type="button" data-action="begin">Begin</button>
+      </div>
+    </section>`;
+}
 
-  const first = CHARACTERS[HEROINE_IDS[0]];
+function renderVillage(snapshot) {
+  const profile = snapshot.profile;
+  const level = snapshot.encounters[0];
+  const forSale = marketCards(profile).length;
+  const waiting = HEROINE_IDS.filter((id) => !profile.party.includes(id)).length;
 
   ui.menu.innerHTML = `
     <header class="village-title">
       <p class="eyebrow">Bala's Rest · the last wall on the lake road</p>
       <h1>Torment</h1>
       <p class="village-lede">
-        The wall is the border. Beyond it, the mist is gathering; below it, the village
-        keeps its lamps lit. Choose where the Torment breaks through.
+        The Torment massing at the gate is the only road left. Spend what you have won, then hold it.
       </p>
     </header>
 
-    <nav class="wall-markers" aria-label="Where the Torment comes at the wall">${markers}</nav>
+    <div class="village-bar" role="toolbar" aria-label="Campaign">
+      <span class="currency honor" title="Earned for every Torment unit broken"><b>${profile.honor}</b> honor</span>
+      <span class="currency gold" title="Earned from kills and victories"><b>${profile.gold}</b> gold</span>
+      <button class="btn ghost" type="button" data-action="save">Save</button>
+      <button class="btn ghost" type="button" data-action="load">Load</button>
+      <button class="btn ghost" type="button" data-action="title">Main menu</button>
+    </div>
 
-    <section class="village-heroines" aria-label="The three who hold the wall">
-      <div class="heroine-picker" role="group" aria-label="Choose a heroine to inspect">${heroines}</div>
-      <article class="heroine-readout" id="heroine-readout" aria-live="polite">
-        ${heroineReadout(first)}
-      </article>
+    <nav class="wall-markers" aria-label="Places in the village">
+      <button class="wall-marker" type="button" data-marker="gate" data-action="battle"
+        aria-label="${escapeHtml(`${level.approach}. ${level.name}. ${level.subtitle}`)}">
+        <span class="marker-plaque">
+          <span class="marker-head">
+            <span class="marker-roman">I</span>
+            <span class="marker-approach">${escapeHtml(level.approach)}</span>
+          </span>
+          <span class="marker-detail">
+            <strong>${escapeHtml(level.name)}</strong>
+            <small>${escapeHtml(level.subtitle)}</small>
+            <span class="marker-foes">${level.enemies} foes at the wall</span>
+          </span>
+        </span>
+      </button>
+      <button class="wall-marker" type="button" data-marker="market" data-action="shop"
+        aria-label="The market. Cards for gold.">
+        <span class="marker-plaque">
+          <span class="marker-head"><span class="marker-approach">Market</span></span>
+          <span class="marker-detail">
+            <strong>The market</strong>
+            <small>Cards for your heroines, paid in gold.</small>
+            <span class="marker-foes">${forSale} cards for sale</span>
+          </span>
+        </span>
+      </button>
+      <button class="wall-marker" type="button" data-marker="hall" data-action="hall"
+        aria-label="The hall. Recruit heroines for honor.">
+        <span class="marker-plaque">
+          <span class="marker-head"><span class="marker-approach">Hall</span></span>
+          <span class="marker-detail">
+            <strong>The hall</strong>
+            <small>Recruit heroines who are not yet with you, paid in honor.</small>
+            <span class="marker-foes">${waiting} waiting to join</span>
+          </span>
+        </span>
+      </button>
+    </nav>
+
+    <section class="village-party" aria-label="Your party">
+      <p class="eyebrow">Your party</p>
+      <div class="party-row">${profile.party.map(heroineRow).join('')}</div>
     </section>
 
     <aside class="village-notice">
@@ -193,87 +315,257 @@ function renderMenu(snapshot) {
         <span class="notice-mark" aria-hidden="true">✦</span>
         How to fight
       </button>
-      <div class="notice-panel" id="rules-panel" hidden>
-        <ul>
-          <li><b>Initiative.</b> Units act once per round, fastest first. The turn order is shown at the top.</li>
-          <li><b>Move.</b> Green hexes are reachable with the active heroine's remaining movement. Click one to move; movement does not end the turn.</li>
-          <li><b>Act.</b> Red hexes hold enemies in attack range. Click one for a basic attack, or click a card to play an ability. Attacking or playing a card ends the turn.</li>
-          <li><b>Cards.</b> Each heroine owns five ability cards. You start with three in hand and draw one at the start of each of her turns. Cards cost fervor: +2 at the start of her turn, maximum 6.</li>
-          <li><b>Cards with a target.</b> Click the card, then click a highlighted hex. Press <b>Esc</b> or right-click to cancel. Self-only cards play immediately.</li>
-          <li><b>Retaliation.</b> A surviving defender strikes back once per round for half its damage.</li>
-          <li><b>Winning.</b> Break every Torment unit. If every heroine falls, the encounter is lost. After 20 rounds the battle is a draw.</li>
-          <li><b>Keys.</b> <b>1–6</b> pick a card, <b>Space</b> ends the turn, <b>Esc</b> cancels aiming.</li>
-        </ul>
-      </div>
+      <div class="notice-panel" id="rules-panel" hidden>${rulesHtml()}</div>
     </aside>`;
 
-  ui.menu.querySelectorAll('[data-encounter]').forEach((button) => {
-    button.addEventListener('click', () => startEncounter(Number(button.dataset.encounter)));
+  ui.menu.querySelectorAll('[data-action]').forEach((button) => {
+    button.addEventListener('click', () => villageAction(button.dataset.action));
   });
+  bindRulesToggle(ui.menu);
+  positionMenuMarkers();
+}
 
-  const readout = ui.menu.querySelector('#heroine-readout');
-  const chips = [...ui.menu.querySelectorAll('[data-heroine]')];
-  const selectHeroine = (id) => {
-    const character = CHARACTERS[id];
-    if (!character) return;
-    readout.innerHTML = heroineReadout(character);
-    chips.forEach((chip) => {
-      chip.setAttribute('aria-pressed', String(chip.dataset.heroine === id));
-    });
-  };
-  chips.forEach((chip) => {
-    chip.addEventListener('pointerenter', () => selectHeroine(chip.dataset.heroine));
-    chip.addEventListener('focus', () => selectHeroine(chip.dataset.heroine));
-    chip.addEventListener('click', () => selectHeroine(chip.dataset.heroine));
-  });
+function villageAction(action) {
+  switch (action) {
+    case 'battle':
+      startEncounter(0);
+      break;
+    case 'shop':
+      openDialog('shop');
+      break;
+    case 'hall':
+      openDialog('hall');
+      break;
+    case 'save':
+      openDialog('save');
+      break;
+    case 'load':
+      openDialog('load');
+      break;
+    case 'title':
+      transition({ type: 'title' });
+      break;
+    default:
+      break;
+  }
+}
 
-  const toggle = ui.menu.querySelector('#rules-toggle');
-  const panel = ui.menu.querySelector('#rules-panel');
+function bindRulesToggle(root) {
+  const toggle = root.querySelector('[aria-controls="rules-panel"], [aria-controls="title-rules"]');
+  const panel = toggle ? root.querySelector(`#${toggle.getAttribute('aria-controls')}`) : null;
   toggle?.addEventListener('click', () => {
     const open = toggle.getAttribute('aria-expanded') === 'true';
     toggle.setAttribute('aria-expanded', String(!open));
     panel.hidden = open;
   });
-
-  positionMenuMarkers();
 }
 
-function heroineReadout(character) {
-  return `
-    <div class="readout-head">
-      <span class="readout-portrait"><img src="${character.portrait}" alt="" /></span>
-      <span class="readout-ident">
-        <strong>${escapeHtml(character.name)}</strong>
-        <span>${escapeHtml(character.title)}</span>
-      </span>
-    </div>
-    <p>${escapeHtml(character.blurb)}</p>
-    <div class="readout-stats">
-      <span>${character.health} HP</span>
-      <span>${character.damage} DMG</span>
-      <span>${character.movement} MOVE</span>
-      <span>${character.range} RANGE</span>
-      <span>INIT ${character.initiative}</span>
-    </div>`;
-}
-
-/** Keep the encounter plaques pinned to their points on the village wall. */
+/** Keep the village markers pinned to their anchors on the wall, street and hall. */
 function positionMenuMarkers() {
   if (!ui.menu || ui.menu.classList.contains('hidden')) return;
-  const buttons = [...ui.menu.querySelectorAll('[data-marker]')];
-  if (buttons.length === 0) return;
   const compact = window.innerWidth < 880;
-  const anchors = compact ? [] : view.menuAnchors();
-  buttons.forEach((button, index) => {
-    const anchor = anchors[index];
+  const anchors = compact ? {} : view.menuAnchors();
+  for (const button of ui.menu.querySelectorAll('[data-marker]')) {
+    const anchor = anchors[button.dataset.marker];
     if (!anchor?.visible) {
       button.style.left = '';
       button.style.top = '';
-      return;
+      continue;
     }
     button.style.left = `${anchor.x}px`;
     button.style.top = `${anchor.y}px`;
+  }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+function openDialog(kind) {
+  state.dialog = kind;
+  updateUi(true);
+}
+
+function closeDialog() {
+  state.dialog = null;
+  updateUi(true);
+}
+
+function renderDialog(snapshot) {
+  const kind = state.dialog;
+  ui.dialog.classList.toggle('hidden', !kind);
+  if (!kind) {
+    ui.dialog.innerHTML = '';
+    return;
+  }
+  const bodies = {
+    shop: () => shopHtml(snapshot.profile),
+    hall: () => hallHtml(snapshot.profile),
+    save: () => slotsHtml('save', snapshot),
+    load: () => slotsHtml('load', snapshot),
+  };
+  ui.dialog.innerHTML = `
+    <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+      <div class="dialog-body">${bodies[kind]()}</div>
+      <footer class="dialog-foot">
+        <button class="btn ghost" type="button" data-close>Close <kbd>Esc</kbd></button>
+      </footer>
+    </section>`;
+
+  ui.dialog.querySelector('[data-close]').addEventListener('click', closeDialog);
+  ui.dialog.querySelectorAll('[data-buy]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const card = button.dataset.buy;
+      if (runCommand({ type: 'buy', card })) showToast(`${cardName(card)} is yours.`);
+      updateUi(true);
+    });
   });
+  ui.dialog.querySelectorAll('[data-recruit]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const heroine = button.dataset.recruit;
+      if (runCommand({ type: 'recruit', heroine })) {
+        showToast(`${CHARACTERS[heroine].name} joins the party.`);
+      }
+      updateUi(true);
+    });
+  });
+  ui.dialog.querySelectorAll('[data-save]').forEach((button) => {
+    button.addEventListener('click', () => saveToSlot(Number(button.dataset.save)));
+  });
+  ui.dialog.querySelectorAll('[data-load]').forEach((button) => {
+    button.addEventListener('click', () => loadFromSlot(Number(button.dataset.load)));
+  });
+}
+
+function shopHtml(profile) {
+  const groups = profile.party
+    .map((id) => {
+      const character = CHARACTERS[id];
+      const rows = CARDS.filter((card) => card.heroine === id)
+        .map((card) => {
+          const owned = profile.cards[id].includes(card.id);
+          const price = cardPrice(card);
+          const affordable = profile.gold >= price;
+          const action = owned
+            ? '<span class="shop-owned">Owned</span>'
+            : `<button class="btn ${affordable ? 'primary' : ''}" type="button" data-buy="${card.id}" ${affordable ? '' : 'disabled'}>${price} gold</button>`;
+          return `
+            <li class="shop-row ${owned ? 'owned' : ''}">
+              <span class="shop-art"><img src="${card.icon}" alt="" /></span>
+              <span class="shop-text">
+                <strong>${escapeHtml(card.name)} <em>${card.cost} fervor</em></strong>
+                <small>${escapeHtml(card.text)}</small>
+              </span>
+              ${action}
+            </li>`;
+        })
+        .join('');
+      return `<h3>${escapeHtml(character.name)} <span>${escapeHtml(character.title)}</span></h3>
+        <ul class="shop-list">${rows}</ul>`;
+    })
+    .join('');
+
+  return `
+    <header class="dialog-head">
+      <p class="eyebrow">The market</p>
+      <h2 id="dialog-title">Cards for sale</h2>
+      <p class="dialog-sub">You have <b>${profile.gold}</b> gold. Cards cost 30 gold per point of fervor.</p>
+    </header>
+    ${groups}`;
+}
+
+function hallHtml(profile) {
+  const rows = HEROINE_IDS.map((id) => {
+    const character = CHARACTERS[id];
+    const joined = profile.party.includes(id);
+    const cost = RECRUIT_HONOR[id];
+    const affordable = profile.honor >= cost;
+    const action = joined
+      ? '<span class="shop-owned">With you</span>'
+      : `<button class="btn ${affordable ? 'primary' : ''}" type="button" data-recruit="${id}" ${affordable ? '' : 'disabled'}>Recruit · ${cost} honor</button>`;
+    return `
+      <li class="recruit-row ${joined ? 'joined' : ''}">
+        <span class="recruit-portrait"><img src="${character.portrait}" alt="" /></span>
+        <span class="recruit-text">
+          <strong>${escapeHtml(character.name)} <span>${escapeHtml(character.title)}</span></strong>
+          <small>${escapeHtml(character.blurb)}</small>
+        </span>
+        ${action}
+      </li>`;
+  }).join('');
+
+  return `
+    <header class="dialog-head">
+      <p class="eyebrow">The hall</p>
+      <h2 id="dialog-title">Heroines who will join you</h2>
+      <p class="dialog-sub">You have <b>${profile.honor}</b> honor. Honor is earned for every Torment unit you break.</p>
+    </header>
+    <ul class="recruit-list">${rows}</ul>`;
+}
+
+function slotsHtml(kind, snapshot) {
+  const saving = kind === 'save';
+  const rows = Array.from({ length: SAVE_SLOTS }, (_, index) => {
+    const record = readSlot(index);
+    let info = '<em>Empty</em>';
+    let detail = '';
+    if (record) {
+      const label = record.label;
+      info = `${escapeHtml(label.where)} · ${escapeHtml(label.party)} · ${label.honor} honor · ${label.gold} gold`;
+      detail = `<small>${escapeHtml(new Date(record.savedAt).toLocaleString())}</small>`;
+    }
+    const action = saving
+      ? `<button class="btn ${record ? '' : 'primary'}" type="button" data-save="${index}">${record ? 'Overwrite' : 'Save here'}</button>`
+      : `<button class="btn primary" type="button" data-load="${index}" ${record ? '' : 'disabled'}>Load</button>`;
+    return `
+      <li class="slot-row">
+        <span class="slot-num">Slot ${index + 1}</span>
+        <span class="slot-info">${info}${detail}</span>
+        ${action}
+      </li>`;
+  }).join('');
+
+  const note = saving && snapshot.screen === 'battle'
+    ? '<p class="dialog-sub">Saving mid-battle keeps the fight exactly as it stands.</p>'
+    : '';
+  return `
+    <header class="dialog-head">
+      <p class="eyebrow">${saving ? 'Save the game' : 'Load a game'}</p>
+      <h2 id="dialog-title">${saving ? 'Choose a slot' : 'Choose a save'}</h2>
+      ${note}
+    </header>
+    <ul class="slot-list">${rows}</ul>`;
+}
+
+function saveToSlot(index) {
+  try {
+    writeSlot(index, session.serialize(), session.saveLabel());
+    showToast(`Saved to slot ${index + 1}.`);
+  } catch (error) {
+    showToast(error.message);
+  }
+  updateUi(true);
+}
+
+function loadFromSlot(index) {
+  const record = readSlot(index);
+  if (!record) {
+    showToast('That slot is empty.');
+    return;
+  }
+  try {
+    session.load(record.state);
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
+  state.selectedCard = null;
+  state.hover = null;
+  state.enemyWait = 0.7;
+  state.dialog = null;
+  state.choosing = false;
+  if (session.battle) view.resetBattle(session.serial);
+  drainEvents();
+  updateUi(true);
+  showToast('Game loaded.');
 }
 
 function renderHud(snapshot) {
@@ -407,13 +699,12 @@ function renderResult(snapshot) {
   const outcome = snapshot.outcome ?? 'draw';
   const battle = snapshot.battle;
   const won = outcome === 'victory';
-  const nextAvailable = won && snapshot.encounterIndex + 1 < snapshot.unlocked;
-  const defeated = battle
-    ? battle.units.filter((unit) => unit.team === 'torment' && unit.health <= 0).length
-    : 0;
+  const rewards = snapshot.rewards ?? { honor: 0, gold: 0, kills: 0 };
   const survivors = battle
     ? battle.units.filter((unit) => unit.team === 'allies' && unit.health > 0).length
     : 0;
+  const village = `<button class="btn ${won ? 'primary' : 'ghost'}" type="button" data-action="village">Return to village</button>`;
+  const retry = `<button class="btn ${won ? 'ghost' : 'primary'}" type="button" data-action="retry">Fight again</button>`;
 
   ui.result.innerHTML = `
     <div class="result-card ${outcome}">
@@ -422,22 +713,20 @@ function renderResult(snapshot) {
       <p>${OUTCOME_TEXT[outcome] ?? ''}</p>
       <div class="tally">
         <div><b>${battle?.round ?? '—'}</b><span>Rounds</span></div>
-        <div><b>${defeated}</b><span>Torment broken</span></div>
+        <div><b>${rewards.kills}</b><span>Torment broken</span></div>
         <div><b>${survivors}</b><span>Heroines standing</span></div>
       </div>
-      <div class="result-actions">
-        ${nextAvailable ? '<button class="btn primary" type="button" data-action="next">Next encounter</button>' : ''}
-        <button class="btn ${!won ? 'primary' : ''}" type="button" data-action="retry">Fight again</button>
-        <button class="btn ${won && !nextAvailable ? 'primary' : nextAvailable ? 'ghost' : ''}" type="button" data-action="menu">Return to camp</button>
+      <div class="rewards">
+        <span class="reward honor"><b>+${rewards.honor}</b> honor</span>
+        <span class="reward gold"><b>+${rewards.gold}</b> gold${won ? `<small>includes ${GOLD_PER_VICTORY} for the victory</small>` : ''}</span>
       </div>
+      <div class="result-actions">${won ? village + retry : retry + village}</div>
     </div>`;
 
   ui.result.querySelectorAll('[data-action]').forEach((button) => {
     button.addEventListener('click', () => {
-      const action = button.dataset.action;
-      if (action === 'next') transition({ type: 'continue' });
-      else if (action === 'retry') transition({ type: 'retry' });
-      else transition({ type: 'menu' });
+      if (button.dataset.action === 'retry') transition({ type: 'retry' });
+      else transition({ type: 'village' });
     });
   });
 }
@@ -448,11 +737,13 @@ function updateUi(force = false) {
   const snapshot = session.snapshot();
   const key = [
     snapshot.screen,
+    snapshot.revision,
     snapshot.serial,
     snapshot.battle?.version ?? 0,
     state.selectedCard,
-    snapshot.unlocked,
-    snapshot.outcome,
+    state.dialog,
+    state.choosing,
+    state.starter,
   ].join('|');
   if (!force && key === state.key) return;
   state.key = key;
@@ -488,34 +779,28 @@ function showToast(message) {
   state.toastTimer = window.setTimeout(() => ui.toast.classList.remove('show'), 2400);
 }
 
-function startEncounter(index) {
+/** Apply a session command, reporting failures as a toast. */
+function runCommand(command) {
   try {
-    session.receive({ type: 'start', index });
-    beginBattle();
+    session.receive(command);
+    return true;
   } catch (error) {
     showToast(error.message);
+    return false;
   }
 }
 
-function beginBattle() {
-  state.selectedCard = null;
-  state.hover = null;
-  state.enemyWait = 0.7;
-  view.resetBattle(session.serial);
-  drainEvents();
-  updateUi(true);
+function startEncounter(index) {
+  transition({ type: 'start', index });
 }
 
 function transition(command) {
-  try {
-    session.receive(command);
-  } catch (error) {
-    showToast(error.message);
-    return;
-  }
+  if (!runCommand(command)) return;
   state.selectedCard = null;
   state.hover = null;
   state.enemyWait = 0.7;
+  state.dialog = null;
+  if (command.type === 'newGame' || command.type === 'title') state.choosing = false;
   if (session.battle) view.resetBattle(session.serial);
   drainEvents();
   updateUi(true);
@@ -628,6 +913,13 @@ ui.cancelTarget.addEventListener('click', () => {
   state.selectedCard = null;
   updateUi();
 });
+ui.saveBattle.addEventListener('click', () => openDialog('save'));
+ui.leaveBattle.addEventListener('click', () => {
+  const leave = window.confirm(
+    'Leave this battle for the main menu? Its progress is lost, and it pays no honor or gold.',
+  );
+  if (leave) transition({ type: 'title' });
+});
 
 canvas.addEventListener('pointermove', (event) => {
   const snapshot = session.snapshot();
@@ -694,31 +986,47 @@ canvas.addEventListener('contextmenu', (event) => {
   updateUi();
 });
 
+/** Collapse an open "How to fight" panel, if one is showing. */
+function closeRules() {
+  const toggle = document.querySelector('.notice-toggle[aria-expanded="true"], .btn[aria-expanded="true"]');
+  const panel = toggle ? document.getElementById(toggle.getAttribute('aria-controls')) : null;
+  if (!toggle || !panel) return;
+  toggle.setAttribute('aria-expanded', 'false');
+  panel.hidden = true;
+}
+
 window.addEventListener('keydown', (event) => {
-  const snapshot = session.snapshot();
-  if (snapshot.screen === 'menu') {
+  if (state.dialog) {
     if (event.code === 'Escape') {
-      const toggle = document.querySelector('#rules-toggle');
-      const panel = document.querySelector('#rules-panel');
-      if (toggle && panel && toggle.getAttribute('aria-expanded') === 'true') {
-        toggle.setAttribute('aria-expanded', 'false');
-        panel.hidden = true;
+      event.preventDefault();
+      closeDialog();
+    }
+    return;
+  }
+  const snapshot = session.snapshot();
+  if (snapshot.screen === 'title') {
+    if (event.code === 'Escape') {
+      if (state.choosing) {
+        state.choosing = false;
+        updateUi(true);
+      } else {
+        closeRules();
       }
     }
+    return;
+  }
+  if (snapshot.screen === 'village') {
+    if (event.code === 'Escape') closeRules();
     return;
   }
   if (snapshot.screen === 'result') {
     if (event.code === 'Space' || event.code === 'Enter') {
       event.preventDefault();
-      const won = snapshot.outcome === 'victory';
-      const nextAvailable = won && snapshot.encounterIndex + 1 < snapshot.unlocked;
-      if (nextAvailable) transition({ type: 'continue' });
-      else if (won) transition({ type: 'menu' });
-      else transition({ type: 'retry' });
+      transition({ type: snapshot.outcome === 'victory' ? 'village' : 'retry' });
     } else if (event.code === 'KeyR') {
       transition({ type: 'retry' });
     } else if (event.code === 'Escape') {
-      transition({ type: 'menu' });
+      transition({ type: 'village' });
     }
     return;
   }
@@ -763,7 +1071,7 @@ function frame(now) {
   view.setHover(state.hover);
   view.setTargets(cardTargets);
   view.update(delta, snapshot, { selectedCard: state.selectedCard, hover: state.hover });
-  if (snapshot.screen === 'menu') positionMenuMarkers();
+  if (snapshot.screen === 'village') positionMenuMarkers();
   view.render();
   updateUi();
   requestAnimationFrame(frame);

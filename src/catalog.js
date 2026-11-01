@@ -98,6 +98,26 @@ export const CHARACTERS = {
 
 export const HEROINE_IDS = ['aislinn', 'finella', 'atlanta'];
 
+// A heroine starts with three of her five cards. The other two are sold in the
+// village market once she has joined the party.
+export const STARTING_CARDS = {
+  aislinn: ['mist-lance', 'veil-of-bran', 'dream-snare'],
+  finella: ['crooked-blade', 'venom-kiss', 'blood-for-blood'],
+  atlanta: ['hunters-mark', 'snare', 'golden-stag'],
+};
+
+// Honor (earned per kill) is spent to recruit the heroines who are not the
+// starting one. Gold (earned from kills and victories) buys their cards.
+export const RECRUIT_HONOR = {
+  aislinn: 40,
+  finella: 60,
+  atlanta: 50,
+};
+
+export function cardPrice(card) {
+  return card.cost * 30;
+}
+
 // Target kinds: enemy, ally, self, empty.
 // min/max are hex distances from the caster (inclusive).
 export const CARDS = [
@@ -280,44 +300,20 @@ export function heroineDeck(character) {
   return CARDS.filter((card) => card.heroine === character).map((card) => card.id);
 }
 
+// The one level: the Torment massing in front of the gate.
 export const ENCOUNTERS = [
   {
     index: 0,
-    name: 'They Would Silence You',
-    approach: 'The probe',
-    subtitle:
-      'Torment scouts feel along the wall foot, testing for a way in. Drive them off before they find the gate.',
-    enemies: [
-      ['silencer', { column: 9, row: 3 }],
-      ['spitebound', { column: 10, row: 5 }],
-    ],
-  },
-  {
-    index: 1,
     name: 'Their Hatred Takes Form',
-    approach: 'The massing',
+    approach: 'The gate',
     subtitle:
-      'The mist gathers beyond the wall. A Sorrowbrute wades out of it, and arrows follow. The village must hold.',
+      'The mist gathers beyond the wall, and the Torment comes to the gate. A Sorrowbrute wades out of it, and arrows follow. The village must hold.',
     enemies: [
       ['silencer', { column: 8, row: 3 }],
       ['silencer', { column: 10, row: 6 }],
       ['spitebound', { column: 10, row: 1 }],
       ['spitebound', { column: 10, row: 7 }],
       ['brute', { column: 9, row: 4 }],
-    ],
-  },
-  {
-    index: 2,
-    name: 'We Will Not Submit',
-    approach: 'The siege',
-    subtitle:
-      'The Torment brings its bulwarks against the gate. Hold the wall, or watch the village be remade by it.',
-    enemies: [
-      ['brute', { column: 9, row: 2 }],
-      ['brute', { column: 9, row: 6 }],
-      ['silencer', { column: 10, row: 4 }],
-      ['spitebound', { column: 10, row: 1 }],
-      ['spitebound', { column: 10, row: 7 }],
     ],
   },
 ];
@@ -334,16 +330,24 @@ export function encounterByIndex(index) {
   return encounter;
 }
 
-/** Build the immutable battle specification for an encounter. */
+/**
+ * Build the immutable battle specification for an encounter. Each party entry is
+ * a heroine id, or `{ character, cards }` when the player's owned deck is known.
+ */
 export function battleSpec(index, party = HEROINE_IDS) {
   const encounter = encounterByIndex(index);
   return {
     encounter: index,
     name: encounter.name,
-    allies: party.map((character, position) => ({
-      character,
-      hex: { ...ALLY_STARTING_HEXES[position] },
-    })),
+    allies: party.map((entry, position) => {
+      const { character, cards } =
+        typeof entry === 'string' ? { character: entry, cards: undefined } : entry;
+      return {
+        character,
+        cards,
+        hex: { ...ALLY_STARTING_HEXES[position] },
+      };
+    }),
     enemies: encounter.enemies.map(([character, hex]) => ({
       character,
       hex: { ...hex },

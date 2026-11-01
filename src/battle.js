@@ -65,9 +65,13 @@ function makeUnit(spec, id, rng) {
   const template = CHARACTERS[spec.character];
   if (!template) throw new BattleError(`Unknown character: ${spec.character}`);
   let deck = [];
-  let hand = [];
+  const hand = [];
   if (template.team === 'allies') {
-    deck = rng.shuffle(heroineDeck(template.id));
+    // A heroine fights with the cards the player owns, or her full deck when
+    // no collection is given.
+    const owned = spec.cards ?? heroineDeck(template.id);
+    for (const cardId of owned) cardById(cardId);
+    deck = rng.shuffle([...owned]);
   }
   return {
     id,
@@ -142,6 +146,51 @@ export class Battle {
 
     this.log(`${this.encounterName} — the battle begins.`);
     this.nextActor();
+  }
+
+  /**
+   * A plain, JSON-safe copy of the battle, enough to resume it exactly: the
+   * seeded shuffle state, every unit, the turn order and the chronicle.
+   */
+  toState() {
+    return {
+      encounter: this.encounter,
+      encounterName: this.encounterName,
+      rng: this.rng.state,
+      units: structuredClone(this.units),
+      version: this.version,
+      round: this.round,
+      order: [...this.order],
+      turnIndex: this.turnIndex,
+      current: this.current,
+      outcome: this.outcome,
+      logLines: [...this.logLines],
+    };
+  }
+
+  /** Rebuild a battle from `toState()` output without replaying its history. */
+  static fromState(state) {
+    if (!state || !Array.isArray(state.units) || state.units.length === 0) {
+      throw new BattleError('The saved battle is damaged.');
+    }
+    for (const unit of state.units) {
+      if (!CHARACTERS[unit.character]) throw new BattleError('The saved battle is damaged.');
+      for (const cardId of [...unit.hand, ...unit.deck, ...unit.discard]) cardById(cardId);
+    }
+    const battle = Object.create(Battle.prototype);
+    battle.encounter = state.encounter;
+    battle.encounterName = state.encounterName;
+    battle.rng = new Rng(state.rng);
+    battle.units = structuredClone(state.units);
+    battle.events = [];
+    battle.version = state.version;
+    battle.round = state.round;
+    battle.order = [...state.order];
+    battle.turnIndex = state.turnIndex;
+    battle.current = state.current;
+    battle.outcome = state.outcome;
+    battle.logLines = [...state.logLines];
+    return battle;
   }
 
   // ---------------------------------------------------------------- queries
