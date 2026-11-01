@@ -3,8 +3,11 @@
 // Columns run left to right with a spacing of 1; rows run toward the camera
 // with a spacing of sqrt(3)/2. Odd rows are shifted half a column to the right,
 // which is the same layout the original prototype used.
+//
+// The board is wider than it is deep so the two sides face each other across
+// it: heroines advance from the left edge, the Torment holds the right.
 
-export const COLUMNS = 9;
+export const COLUMNS = 13;
 export const ROWS = 10;
 export const ROW_SPACING = Math.sqrt(3) / 2;
 export const TILE_RADIUS = 0.55;

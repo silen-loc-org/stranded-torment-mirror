@@ -86,6 +86,17 @@ test('a melee attack damages the target and provokes a single retaliation', () =
   assert.equal(current(battle).team, 'torment', 'attacking ends the turn');
 });
 
+test('attack events carry the attacker range for melee and ranged visuals', () => {
+  const ranged = duel('atlanta', 'silencer', { column: 2, row: 8 }, { column: 2, row: 5 });
+  const shot = ranged.receive({ type: 'attack', target: enemyOf(ranged).id });
+  assert.equal(shot.find((event) => event.type === 'attack').range, 4);
+
+  const melee = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 7 });
+  const blow = melee.receive({ type: 'attack', target: enemyOf(melee).id });
+  assert.equal(blow.find((event) => event.type === 'attack').range, 1);
+  assert.equal(blow.find((event) => event.type === 'retaliate').range, 1);
+});
+
 test('out-of-range attacks and enemy orders are rejected', () => {
   const battle = duel('finella', 'silencer', { column: 4, row: 8 }, { column: 4, row: 6 });
   const silencer = enemyOf(battle);
