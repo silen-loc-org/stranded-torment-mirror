@@ -33,5 +33,6 @@ export const HERO_MODEL_FILES = {
 
 export const GROUND_TEXTURE = 'assets/textures_fantasy/floor_stone.png';
 export const PLATFORM_TEXTURE = 'assets/textures_fantasy/floor_stone_pattern.png';
+export const DIRT_TEXTURE = 'assets/textures_fantasy/floor_ground_dirt.png';
 
 export const CASTLE_TEXTURE_DIR = 'assets/castle_objects/Models/GLB format/Textures';
