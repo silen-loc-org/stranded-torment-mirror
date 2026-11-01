@@ -115,6 +115,7 @@ export class Session {
       encounters: ENCOUNTERS.map((encounter) => ({
         index: encounter.index,
         name: encounter.name,
+        approach: encounter.approach,
         subtitle: encounter.subtitle,
         enemies: encounter.enemies.length,
       })),

@@ -100,52 +100,71 @@ function render(snapshot) {
 }
 
 function renderMenu(snapshot) {
-  const heroines = HEROINE_IDS.map((id) => {
+  const heroines = HEROINE_IDS.map((id, position) => {
     const character = CHARACTERS[id];
     return `
-      <article class="heroine">
-        <div class="portrait"><img src="${character.portrait}" alt="" /></div>
-        <h3>${character.name}</h3>
-        <span class="role">${character.title}</span>
-        <p>${character.blurb}</p>
-        <div class="stats">
-          <span>${character.health} HP</span>
-          <span>${character.damage} DMG</span>
-          <span>${character.movement} MOVE</span>
-          <span>${character.range} RANGE</span>
-          <span>INIT ${character.initiative}</span>
-        </div>
-      </article>`;
+      <button class="heroine-chip" type="button" data-heroine="${id}"
+        aria-pressed="${position === 0}" title="${escapeHtml(`${character.name} · ${character.title}`)}">
+        <span class="chip-portrait"><img src="${character.portrait}" alt="" /></span>
+        <span class="chip-name">${escapeHtml(character.name)}</span>
+      </button>`;
   }).join('');
 
-  const encounters = snapshot.encounters
+  const markers = snapshot.encounters
     .map((encounter) => {
       const locked = encounter.index >= snapshot.unlocked;
+      const approach = encounter.approach ?? ROMAN[encounter.index];
+      const detail = locked
+        ? 'Sealed until the previous battle is won.'
+        : encounter.subtitle;
       return `
-        <button class="encounter" type="button" data-encounter="${encounter.index}" ${locked ? 'disabled' : ''}>
-          <span class="encounter-index">${ROMAN[encounter.index]}</span>
-          <span class="encounter-body">
-            <strong>${encounter.name}</strong>
-            <small>${locked ? 'Sealed until the previous battle is won.' : encounter.subtitle}</small>
+        <button class="wall-marker" type="button" data-encounter="${encounter.index}"
+          data-marker="${encounter.index}"
+          aria-label="${escapeHtml(`${approach}. ${encounter.name}. ${detail}`)}"
+          ${locked ? 'disabled' : ''}>
+          <span class="marker-plaque">
+            <span class="marker-head">
+              <span class="marker-roman">${ROMAN[encounter.index]}</span>
+              <span class="marker-approach">${escapeHtml(approach)}</span>
+              ${locked ? '<span class="marker-lock">Sealed</span>' : ''}
+            </span>
+            <span class="marker-detail">
+              <strong>${escapeHtml(encounter.name)}</strong>
+              <small>${escapeHtml(detail)}</small>
+              <span class="marker-foes">${encounter.enemies} foes at the wall</span>
+            </span>
           </span>
-          <span class="encounter-meta">${encounter.enemies} foes</span>
         </button>`;
     })
     .join('');
 
+  const first = CHARACTERS[HEROINE_IDS[0]];
+
   ui.menu.innerHTML = `
-    <div class="menu-frame">
-      <p class="eyebrow">A hex tactics battle</p>
+    <header class="village-title">
+      <p class="eyebrow">Bala's Rest · the last wall on the lake road</p>
       <h1>Torment</h1>
-      <p class="lede">
-        Three heroines stand against the Torment. Fight in initiative order across a hex
-        battlefield, spend movement to close the gap, and play ability cards for the one action
-        each heroine gets per turn.
+      <p class="village-lede">
+        The wall is the border. Beyond it, the mist is gathering; below it, the village
+        keeps its lamps lit. Choose where the Torment breaks through.
       </p>
-      <div class="heroines">${heroines}</div>
-      <div class="encounters">${encounters}</div>
-      <details class="rules">
-        <summary>How to fight</summary>
+    </header>
+
+    <nav class="wall-markers" aria-label="Where the Torment comes at the wall">${markers}</nav>
+
+    <section class="village-heroines" aria-label="The three who hold the wall">
+      <div class="heroine-picker" role="group" aria-label="Choose a heroine to inspect">${heroines}</div>
+      <article class="heroine-readout" id="heroine-readout" aria-live="polite">
+        ${heroineReadout(first)}
+      </article>
+    </section>
+
+    <aside class="village-notice">
+      <button class="notice-toggle" id="rules-toggle" type="button" aria-expanded="false" aria-controls="rules-panel">
+        <span class="notice-mark" aria-hidden="true">✦</span>
+        How to fight
+      </button>
+      <div class="notice-panel" id="rules-panel" hidden>
         <ul>
           <li><b>Initiative.</b> Units act once per round, fastest first. The turn order is shown at the top.</li>
           <li><b>Move.</b> Green hexes are reachable with the active heroine's remaining movement. Click one to move; movement does not end the turn.</li>
@@ -156,11 +175,75 @@ function renderMenu(snapshot) {
           <li><b>Winning.</b> Break every Torment unit. If every heroine falls, the encounter is lost. After 20 rounds the battle is a draw.</li>
           <li><b>Keys.</b> <b>1–6</b> pick a card, <b>Space</b> ends the turn, <b>Esc</b> cancels aiming.</li>
         </ul>
-      </details>
-    </div>`;
+      </div>
+    </aside>`;
 
   ui.menu.querySelectorAll('[data-encounter]').forEach((button) => {
     button.addEventListener('click', () => startEncounter(Number(button.dataset.encounter)));
+  });
+
+  const readout = ui.menu.querySelector('#heroine-readout');
+  const chips = [...ui.menu.querySelectorAll('[data-heroine]')];
+  const selectHeroine = (id) => {
+    const character = CHARACTERS[id];
+    if (!character) return;
+    readout.innerHTML = heroineReadout(character);
+    chips.forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(chip.dataset.heroine === id));
+    });
+  };
+  chips.forEach((chip) => {
+    chip.addEventListener('pointerenter', () => selectHeroine(chip.dataset.heroine));
+    chip.addEventListener('focus', () => selectHeroine(chip.dataset.heroine));
+    chip.addEventListener('click', () => selectHeroine(chip.dataset.heroine));
+  });
+
+  const toggle = ui.menu.querySelector('#rules-toggle');
+  const panel = ui.menu.querySelector('#rules-panel');
+  toggle?.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') === 'true';
+    toggle.setAttribute('aria-expanded', String(!open));
+    panel.hidden = open;
+  });
+
+  positionMenuMarkers();
+}
+
+function heroineReadout(character) {
+  return `
+    <div class="readout-head">
+      <span class="readout-portrait"><img src="${character.portrait}" alt="" /></span>
+      <span class="readout-ident">
+        <strong>${escapeHtml(character.name)}</strong>
+        <span>${escapeHtml(character.title)}</span>
+      </span>
+    </div>
+    <p>${escapeHtml(character.blurb)}</p>
+    <div class="readout-stats">
+      <span>${character.health} HP</span>
+      <span>${character.damage} DMG</span>
+      <span>${character.movement} MOVE</span>
+      <span>${character.range} RANGE</span>
+      <span>INIT ${character.initiative}</span>
+    </div>`;
+}
+
+/** Keep the encounter plaques pinned to their points on the village wall. */
+function positionMenuMarkers() {
+  if (!ui.menu || ui.menu.classList.contains('hidden')) return;
+  const buttons = [...ui.menu.querySelectorAll('[data-marker]')];
+  if (buttons.length === 0) return;
+  const compact = window.innerWidth < 880;
+  const anchors = compact ? [] : view.menuAnchors();
+  buttons.forEach((button, index) => {
+    const anchor = anchors[index];
+    if (!anchor?.visible) {
+      button.style.left = '';
+      button.style.top = '';
+      return;
+    }
+    button.style.left = `${anchor.x}px`;
+    button.style.top = `${anchor.y}px`;
   });
 }
 
@@ -581,6 +664,17 @@ canvas.addEventListener('contextmenu', (event) => {
 
 window.addEventListener('keydown', (event) => {
   const snapshot = session.snapshot();
+  if (snapshot.screen === 'menu') {
+    if (event.code === 'Escape') {
+      const toggle = document.querySelector('#rules-toggle');
+      const panel = document.querySelector('#rules-panel');
+      if (toggle && panel && toggle.getAttribute('aria-expanded') === 'true') {
+        toggle.setAttribute('aria-expanded', 'false');
+        panel.hidden = true;
+      }
+    }
+    return;
+  }
   if (snapshot.screen === 'result') {
     if (event.code === 'Space' || event.code === 'Enter') {
       event.preventDefault();
@@ -637,6 +731,7 @@ function frame(now) {
   view.setHover(state.hover);
   view.setTargets(cardTargets);
   view.update(delta, snapshot, { selectedCard: state.selectedCard, hover: state.hover });
+  if (snapshot.screen === 'menu') positionMenuMarkers();
   view.render();
   updateUi();
   requestAnimationFrame(frame);
