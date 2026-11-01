@@ -238,9 +238,11 @@ export class BattleView {
     this.camera.lookAt(0, -0.7, 0.5);
 
     this.time = 0;
+    this.cardAt = -Infinity;
     this.serial = -1;
     this.models = {};
     this.heroModels = {};
+    this.heroAnimations = {};
     this.unitVisuals = new Map();
     this.highlights = new Map();
     this.effects = [];
@@ -294,14 +296,17 @@ export class BattleView {
       Object.entries(HERO_MODEL_FILES).map(async ([name, file]) => {
         try {
           const gltf = await loader.loadAsync(encodeURI(HERO_MODEL_DIR + file));
-          return [name, gltf.scene];
+          return [name, gltf.scene, gltf.animations ?? []];
         } catch (error) {
           console.warn(`Could not load heroine model ${file}`, error);
-          return [name, null];
+          return [name, null, []];
         }
       }),
     );
-    this.heroModels = Object.fromEntries(heroes.filter(([, scene]) => scene));
+    this.heroModels = Object.fromEntries(
+      heroes.filter(([, scene]) => scene).map(([name, scene]) => [name, scene]),
+    );
+    this.heroAnimations = Object.fromEntries(heroes.map(([name, , animations]) => [name, animations]));
 
     try {
       const texture = await new THREE.TextureLoader().loadAsync(GROUND_TEXTURE);
@@ -1057,11 +1062,21 @@ export class BattleView {
       });
       object.material = Array.isArray(object.material) ? clones : clones[0];
     });
-    this.refineHeroProportions(unit.character, model);
+    const clips = this.heroAnimations[unit.character] ?? [];
+    const animated = clips.length > 0;
+    if (!animated) this.refineHeroProportions(unit.character, model);
     model.scale.set(0.78, 0.87, 0.78);
-    const weapon = this.buildWeaponRig(unit.character, model);
+    const weapon = animated ? null : this.buildWeaponRig(unit.character, model);
     body.add(model);
     group.add(body);
+
+    let mixer = null;
+    const actions = {};
+    if (animated) {
+      mixer = new THREE.AnimationMixer(model);
+      for (const clip of clips) actions[clip.name] = mixer.clipAction(clip);
+      actions.Idle?.play();
+    }
 
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(0.37, 0.02, 6, 24),
@@ -1093,6 +1108,8 @@ export class BattleView {
       target: new THREE.Vector3(point.x, 0, point.z),
       dash: null,
       weapon,
+      mixer,
+      actions,
       flashUntil: 0,
       flashColor: new THREE.Color(0xffffff),
       deathAt: 0,
@@ -1419,6 +1436,21 @@ export class BattleView {
     if (event.type === 'move') {
       this.suppressCast = false;
       if (event.from) this.spawnDustPuff(event.from);
+      const visual = this.unitVisuals.get(event.unit);
+      if (visual?.actions?.Walk && this.time !== this.cardAt) {
+        visual.actions.Idle?.fadeOut(0.06);
+        const walk = visual.actions.Walk;
+        visual.actionSerial = (visual.actionSerial ?? 0) + 1;
+        const serial = visual.actionSerial;
+        walk.reset();
+        walk.setLoop(THREE.LoopRepeat, Infinity);
+        walk.fadeIn(0.06).play();
+        this.after(0.5, () => {
+          if (visual.actionSerial !== serial) return;
+          walk.fadeOut(0.18);
+          visual.actions.Idle?.reset().fadeIn(0.18).play();
+        });
+      }
       return;
     }
     if (event.type === 'death') {
@@ -1435,6 +1467,10 @@ export class BattleView {
     if (!color) return;
     const id = event.unit ?? event.target ?? event.attacker;
     this.flashUnit(id, color);
+    if (event.type === 'card') {
+      this.cardAt = this.time;
+      this.playModelAction(this.unitVisuals.get(event.unit), 'Attack');
+    }
   }
 
   flashUnit(id, color, duration = 0.28) {
@@ -1447,6 +1483,25 @@ export class BattleView {
   /** Run a callback once, `delay` seconds of scene time from now. */
   after(delay, action) {
     this.timers.push({ at: this.time + delay, action });
+  }
+
+  playModelAction(visual, name, hold = 0.85) {
+    if (!visual?.actions?.[name]) return;
+    const action = visual.actions[name];
+    visual.actionSerial = (visual.actionSerial ?? 0) + 1;
+    const serial = visual.actionSerial;
+    for (const [key, other] of Object.entries(visual.actions)) {
+      if (key !== name) other.fadeOut(0.08);
+    }
+    action.reset();
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.fadeIn(0.08).play();
+    this.after(action.getClip().duration * hold, () => {
+      if (visual.actionSerial !== serial) return;
+      action.fadeOut(0.14);
+      visual.actions.Idle?.reset().fadeIn(0.14).play();
+    });
   }
 
   animateAttack(event) {
@@ -1465,6 +1520,8 @@ export class BattleView {
       attacker.weapon.swingAt = this.time;
       attacker.weapon.swingDuration = ranged ? 0.5 : 0.36;
     }
+
+    this.playModelAction(attacker, 'Attack');
 
     if (ranged) {
       // Lean back, loose the shot, then hit when the projectile lands.
@@ -1524,6 +1581,7 @@ export class BattleView {
     this.flashUnit(id, color, 0.3);
     this.spawnImpact(new THREE.Vector3(to.x, 0.75, to.z), color);
     if (slash) this.spawnSlash(new THREE.Vector3(to.x, 0.8, to.z), color);
+    this.playModelAction(visual, 'Hit', 0.8);
     visual.dash = {
       dir: flatDirection(from, to),
       distance: 0.16,
@@ -1770,6 +1828,7 @@ export class BattleView {
     for (const unit of battle.units) {
       alive.add(unit.id);
       const visual = this.unitVisuals.get(unit.id) ?? this.buildUnit(unit);
+      visual.mixer?.update(dt);
       const point = hex.center(unit.hex);
       visual.target.set(point.x, 0, point.z);
       const factor = Math.min(1, dt * 14);

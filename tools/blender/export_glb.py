@@ -26,6 +26,7 @@ def export_scene(
     apply_modifiers=True,
     animations=False,
     cameras=False,
+    animation_mode="ACTIONS",
 ):
     """Write the active scene to a GLB and print a one-line summary."""
     out = Path(out).expanduser().resolve()
@@ -35,18 +36,22 @@ def export_scene(
     if not meshes:
         raise SystemExit("Nothing to export: the scene has no mesh objects.")
 
-    bpy.ops.export_scene.gltf(
-        filepath=str(out),
-        export_format="GLB",
-        use_selection=use_selection,
-        export_apply=apply_modifiers,
-        export_yup=True,
-        export_animations=animations,
-        export_cameras=cameras,
-        export_lights=cameras,
-        export_materials="EXPORT",
-        export_image_format="AUTO",
-    )
+    export_options = {
+        "filepath": str(out),
+        "export_format": "GLB",
+        "use_selection": use_selection,
+        "export_apply": apply_modifiers,
+        "export_yup": True,
+        "export_animations": animations,
+        "export_cameras": cameras,
+        "export_lights": cameras,
+        "export_materials": "EXPORT",
+        "export_image_format": "AUTO",
+    }
+    if animations:
+        export_options["export_animation_mode"] = animation_mode
+        export_options["export_anim_single_armature"] = True
+    bpy.ops.export_scene.gltf(**export_options)
 
     triangles = 0
     for obj in meshes:

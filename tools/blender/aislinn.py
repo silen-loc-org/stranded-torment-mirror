@@ -21,6 +21,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_glb import export_scene  # noqa: E402  (needs Blender's sys.path)
+from rig import rig_character  # noqa: E402  (needs Blender's sys.path)
 from hero_parts import (  # noqa: E402  (needs Blender's sys.path)
     cylinder,
     limb,
@@ -560,8 +561,9 @@ def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    build()
-    export_scene(args.out)
+    root = build()
+    rig_character(root, "Aislinn")
+    export_scene(args.out, animations=True)
 
 
 if __name__ == "__main__":
