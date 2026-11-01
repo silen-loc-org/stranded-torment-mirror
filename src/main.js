@@ -70,6 +70,35 @@ const escapeHtml = (value) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
   );
 
+/**
+ * Turn a unit's 0xRRGGBB colour into the CSS custom properties the hand uses,
+ * so the cards always take on the palette of whoever is acting.
+ */
+function heroinePalette(color) {
+  const red = ((color >> 16) & 0xff) / 255;
+  const green = ((color >> 8) & 0xff) / 255;
+  const blue = (color & 0xff) / 255;
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  const delta = max - min;
+  const lightness = (max + min) / 2;
+  const saturation = delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1));
+  let hue = 0;
+  if (delta !== 0) {
+    if (max === red) hue = ((green - blue) / delta) % 6;
+    else if (max === green) hue = (blue - red) / delta + 2;
+    else hue = (red - green) / delta + 4;
+    hue = (hue * 60 + 360) % 360;
+  }
+  return [
+    `--hero-h: ${hue.toFixed(1)}`,
+    `--hero-s: ${(saturation * 100).toFixed(1)}%`,
+    `--hero-l: ${(lightness * 100).toFixed(1)}%`,
+    // The icons are sepia-toned to a gold (~40deg) before this rotation.
+    `--hero-icon: ${(hue - 40).toFixed(1)}deg`,
+  ].join('; ');
+}
+
 async function boot() {
   updateUi(true);
   await view.load();
@@ -351,11 +380,14 @@ function renderHand(battle) {
     ui.hand.innerHTML = '<p class="lede">No cards in hand. End the turn to draw again.</p>';
     return;
   }
+  const active = battle.units.find((unit) => unit.id === battle.current);
+  const palette = heroinePalette(active?.color ?? 0xe0b15a);
   ui.hand.innerHTML = battle.hand
     .map((card) => {
       const selected = state.selectedCard === card.index ? 'selected' : '';
       return `
         <button class="card ${selected}" type="button" data-card="${card.index}"
+          style="${palette}"
           title="${escapeHtml(card.text)}"
           ${card.playable ? '' : 'disabled'}>
           <span class="card-cost">${card.cost}</span>
