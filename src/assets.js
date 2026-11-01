@@ -7,13 +7,18 @@ export const MODEL_FILES = {
   gate: 'wall-fortified-gate.glb',
   towerBase: 'tower-base.glb',
   tower: 'tower.glb',
+  towerEdge: 'tower-edge.glb',
   towerTop: 'tower-top.glb',
+  battlement: 'battlement.glb',
   tree: 'tree-large.glb',
   shrub: 'tree-shrub.glb',
   crate: 'detail-crate.glb',
   barrel: 'barrels.glb',
   column: 'column.glb',
   columnDamaged: 'column-damaged.glb',
+  buttress: 'wall-detail.glb',
+  rubble: 'bricks.glb',
+  window: 'wall-fortified-window.glb',
 };
 
 // Authored heroine models, loaded per unit and used instead of the procedural

@@ -206,12 +206,18 @@ function runeTexture(size = 512) {
 }
 
 // The castle kit is modelled at one unit per module, which is as wide as a hex
-// column. Scale it down so the walls read as a wall around the field rather than
-// a rim on top of it, and give the courtyard room to breathe. The field runs
-// left to right, so the walls are wider than they are deep.
+// column. The ring is built from courses of those modules so the walls stand at
+// castle height instead of skirting-board height, while the footprint stays put.
+// The field runs left to right, so the walls are wider than they are deep.
 const CASTLE_SCALE = 0.5;
+const WALL_COURSES = 4; // stacked modules under the parapet: two units of stone
 const WALLS_ACROSS = 33; // segments along the long north and south walls; odd, so the gate sits centred
 const WALLS_DEEP = 24; // segments along the short east and west walls
+const TOWER_SCALE = 1; // corner drums are chunkier than the curtain wall
+const TOWER_COURSES = 2; // drum modules above the base before the crown
+const GATE_SCALE = 1.5; // gatehouse block; a multiple of the segment so it tiles cleanly
+const GATE_TOWER_OFFSET = 2; // from the gate centre to the towers that flank it
+const BUTTRESS_SCALE = 1.4; // wall-detail pilaster; stops short of the wall head
 
 export class BattleView {
   constructor(canvas) {
@@ -229,7 +235,7 @@ export class BattleView {
     this.scene.fog = new THREE.Fog(0x0a0710, 20, 42);
 
     this.camera = new THREE.PerspectiveCamera(
-      45,
+      50,
       window.innerWidth / window.innerHeight,
       0.1,
       100,
@@ -403,6 +409,45 @@ export class BattleView {
     return clone;
   }
 
+  /**
+   * Places many copies of one kit module in a single instanced draw. The castle
+   * ring repeats the same handful of blocks hundreds of times, so batching them
+   * keeps the draw calls flat as the walls get taller.
+   */
+  placeBatch(name, placements) {
+    const model = this.models[name];
+    if (!model || placements.length === 0) return;
+    model.updateMatrixWorld(true);
+
+    const meshes = [];
+    model.traverse((object) => {
+      if (object.isMesh) meshes.push(object);
+    });
+
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scale = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    for (const mesh of meshes) {
+      const batch = new THREE.InstancedMesh(mesh.geometry, mesh.material, placements.length);
+      placements.forEach((place, index) => {
+        position.set(place.x, place.y, place.z);
+        // Yaw first, then tip the piece over; ruins lie where they fell.
+        euler.set(place.tiltX ?? 0, place.rotationY ?? 0, place.tiltZ ?? 0, 'YXZ');
+        rotation.setFromEuler(euler);
+        scale.setScalar(place.scale ?? 1);
+        matrix.compose(position, rotation, scale).multiply(mesh.matrixWorld);
+        batch.setMatrixAt(index, matrix);
+      });
+      batch.instanceMatrix.needsUpdate = true;
+      batch.castShadow = true;
+      batch.receiveShadow = true;
+      batch.computeBoundingSphere();
+      this.scene.add(batch);
+    }
+  }
+
   buildArena() {
     const groundMaterial = new THREE.MeshStandardMaterial({
       color: 0x453a4f,
@@ -416,9 +461,129 @@ export class BattleView {
     ground.receiveShadow = true;
     this.scene.add(ground);
 
+    // Segments tile each wall edge exactly. Courses stack the same module over
+    // itself so the curtain wall reads as masonry rather than a rim, and the
+    // gatehouse takes the centre of the north wall.
     const segment = CASTLE_SCALE;
     const halfWidth = (WALLS_ACROSS * segment) / 2;
     const halfDepth = (WALLS_DEEP * segment) / 2;
+    const wallTop = WALL_COURSES * segment;
+    const gateHalf = GATE_SCALE / 2;
+
+    const batches = new Map();
+    const add = (name, place) => {
+      const placements = batches.get(name);
+      if (placements) placements.push(place);
+      else batches.set(name, [place]);
+    };
+
+    for (let course = 0; course < WALL_COURSES; course += 1) {
+      const y = course * segment;
+      // The top course carries the arrow loops, turned to face the courtyard.
+      // They sit clear of the buttresses below them.
+      const topCourse = course === WALL_COURSES - 1;
+      const loopAcross = 5;
+      const loopDeep = 3.25;
+      for (let i = 0; i < WALLS_ACROSS; i += 1) {
+        const x = -halfWidth + segment / 2 + i * segment;
+        // The gatehouse replaces the wall blocks it stands in for.
+        if (y < GATE_SCALE && Math.abs(x) < gateHalf - 1e-6) continue;
+        const windowed = topCourse && Math.abs(Math.abs(x) - loopAcross) < 1e-6;
+        add(windowed ? 'window' : 'wall', {
+          x,
+          y,
+          z: -halfDepth,
+          rotationY: windowed ? Math.PI : 0,
+          scale: CASTLE_SCALE,
+        });
+        add(windowed ? 'window' : 'wall', { x, y, z: halfDepth, rotationY: 0, scale: CASTLE_SCALE });
+      }
+      for (let j = 0; j < WALLS_DEEP; j += 1) {
+        const z = -halfDepth + segment / 2 + j * segment;
+        const windowed = topCourse && Math.abs(Math.abs(z) - loopDeep) < 1e-6;
+        add(windowed ? 'window' : 'wall', {
+          x: -halfWidth,
+          y,
+          z,
+          rotationY: windowed ? -Math.PI / 2 : Math.PI / 2,
+          scale: CASTLE_SCALE,
+        });
+        add(windowed ? 'window' : 'wall', {
+          x: halfWidth,
+          y,
+          z,
+          rotationY: windowed ? Math.PI / 2 : -Math.PI / 2,
+          scale: CASTLE_SCALE,
+        });
+      }
+    }
+
+    // A crenellated parapet caps each wall head along its outer edge, so the
+    // merlons stand above the walkway from every angle. The battlement module is
+    // a unit wide, so at double the wall scale it spans two segments. A handful
+    // of merlons are missing where the wall has weathered: the gaps read as
+    // damage and break up the repetition.
+    const parapet = CASTLE_SCALE * 2;
+    const parapetInset = 0.6 * parapet - segment / 2; // line the lip up with the outer face
+    const northGaps = new Set([4, 13]);
+    const southGaps = new Set([2, 9]);
+    const westGaps = new Set([5, 10]);
+    const eastGaps = new Set([3, 8]);
+    for (let i = 0; i < WALLS_ACROSS / 2; i += 1) {
+      const x = -halfWidth + parapet / 2 + i * parapet;
+      if (!northGaps.has(i)) {
+        add('battlement', { x, y: wallTop, z: -halfDepth + parapetInset, rotationY: 0, scale: parapet });
+      }
+      if (!southGaps.has(i)) {
+        add('battlement', { x, y: wallTop, z: halfDepth - parapetInset, rotationY: Math.PI, scale: parapet });
+      }
+    }
+    for (let j = 0; j < WALLS_DEEP / 2; j += 1) {
+      const z = -halfDepth + parapet / 2 + j * parapet;
+      if (!westGaps.has(j)) {
+        add('battlement', { x: -halfWidth + parapetInset, y: wallTop, z, rotationY: Math.PI / 2, scale: parapet });
+      }
+      if (!eastGaps.has(j)) {
+        add('battlement', { x: halfWidth - parapetInset, y: wallTop, z, rotationY: -Math.PI / 2, scale: parapet });
+      }
+    }
+
+    add('gate', { x: 0, y: 0, z: -halfDepth, rotationY: 0, scale: GATE_SCALE });
+
+    // Corner towers and the two that flank the gate are each their own stack: a
+    // base course, drum courses, a corbel ring, and the open crenellated crown
+    // above the wall head.
+    for (const [x, z] of [
+      [-halfWidth, -halfDepth],
+      [halfWidth, -halfDepth],
+      [-halfWidth, halfDepth],
+      [halfWidth, halfDepth],
+      [-GATE_TOWER_OFFSET, -halfDepth],
+      [GATE_TOWER_OFFSET, -halfDepth],
+    ]) {
+      let y = 0;
+      add('towerBase', { x, y, z, rotationY: 0, scale: TOWER_SCALE });
+      y += TOWER_SCALE;
+      for (let course = 0; course < TOWER_COURSES; course += 1) {
+        add('tower', { x, y, z, rotationY: (course % 2) * (Math.PI / 4), scale: TOWER_SCALE });
+        y += TOWER_SCALE;
+      }
+      add('towerEdge', { x, y, z, rotationY: Math.PI / 8, scale: TOWER_SCALE });
+      y += 0.4 * TOWER_SCALE;
+      add('towerTop', { x, y, z, rotationY: Math.PI / 8, scale: TOWER_SCALE });
+    }
+
+    // Buttresses break up the flat curtain and carry the eye up the wall. They
+    // stop short of the head, the way a raking buttress does, and skip the
+    // gatehouse and the towers.
+    for (const x of [-6, -3.6, 3.6, 6]) {
+      add('buttress', { x, y: 0, z: -halfDepth + segment / 2, rotationY: Math.PI / 2, scale: BUTTRESS_SCALE });
+      add('buttress', { x, y: 0, z: halfDepth - segment / 2, rotationY: -Math.PI / 2, scale: BUTTRESS_SCALE });
+    }
+    for (const z of [-4.4, -2.2, 2.2, 4.4]) {
+      add('buttress', { x: -halfWidth + segment / 2, y: 0, z, rotationY: Math.PI, scale: BUTTRESS_SCALE });
+      add('buttress', { x: halfWidth - segment / 2, y: 0, z, rotationY: 0, scale: BUTTRESS_SCALE });
+    }
 
     const platform = new THREE.Mesh(
       new THREE.BoxGeometry(halfWidth * 2 - 0.1, 0.28, halfDepth * 2 - 0.1),
@@ -526,31 +691,8 @@ export class BattleView {
       this.scene.add(this.rune);
     }
 
-    // Segments tile each wall edge exactly; the gate takes the centre of the north wall.
-    for (let i = 0; i < WALLS_ACROSS; i += 1) {
-      const x = -halfWidth + segment / 2 + i * segment;
-      const northPiece = i === (WALLS_ACROSS - 1) / 2 ? 'gate' : 'wall';
-      this.placeModel(northPiece, x, 0, -halfDepth, 0, CASTLE_SCALE);
-      this.placeModel('wall', x, 0, halfDepth, 0, CASTLE_SCALE);
-    }
-    for (let j = 0; j < WALLS_DEEP; j += 1) {
-      const z = -halfDepth + segment / 2 + j * segment;
-      this.placeModel('wall', -halfWidth, 0, z, Math.PI / 2, CASTLE_SCALE);
-      this.placeModel('wall', halfWidth, 0, z, -Math.PI / 2, CASTLE_SCALE);
-    }
-
-    for (const [x, z] of [
-      [-halfWidth, -halfDepth],
-      [halfWidth, -halfDepth],
-      [-halfWidth, halfDepth],
-      [halfWidth, halfDepth],
-    ]) {
-      this.placeModel('towerBase', x, 0, z, 0, CASTLE_SCALE);
-      this.placeModel('tower', x, CASTLE_SCALE, z, 0, CASTLE_SCALE);
-      this.placeModel('towerTop', x, CASTLE_SCALE * 2, z, 0, CASTLE_SCALE);
-    }
-
-    // Trees stand outside the walls; shrubs and props sit in the courtyard margin.
+    // Trees stand outside the walls; shrubs and weeds grow through the ruins in
+    // the courtyard margin.
     for (const [x, z] of [
       [-halfWidth - 2.4, -halfDepth + 0.6],
       [halfWidth + 2.4, -halfDepth + 0.6],
@@ -559,25 +701,49 @@ export class BattleView {
     ]) {
       this.placeModel('tree', x, 0, z, 0, 0.9);
     }
-    for (const [x, z] of [
-      [-7.4, -2.0],
-      [7.4, -2.0],
-      [-7.5, 2.6],
-      [7.5, 2.6],
+    for (const [x, z, scale] of [
+      [-7.45, 2.65, 0.72],
+      [7.5, -2.9, 0.75],
+      [-7.5, -2.95, 0.68],
+      [7.45, 1.95, 0.66],
+      [-6.5, -5.45, 0.55],
+      [6.4, -5.5, 0.58],
     ]) {
-      this.placeModel('shrub', x, 0, z, 0, 0.8);
+      this.placeModel('shrub', x, 0, z, 0, scale);
     }
 
-    // Broken columns frame the courtyard; the braziers in front of them carry
-    // most of the warm light now that the gate torches are gone.
-    for (const [name, x, z, turn] of [
-      ['column', -7.7, -2.1, 0],
-      ['columnDamaged', -7.7, 2.1, 0.4],
-      ['columnDamaged', 7.7, -2.1, -0.3],
-      ['column', 7.7, 2.1, 0.2],
+    // The courtyard is a ruin: broken columns, toppled drums and spilled masonry
+    // line the walls. Heights vary so the colonnade reads as collapsed rather
+    // than planted, and the fallen shafts lie where they dropped.
+    for (const [name, x, z, yaw, scale, tiltX = 0] of [
+      // East side.
+      ['columnDamaged', 7.62, -2.35, 0.35, 1.6],
+      ['columnDamaged', 7.7, 0.4, -0.45, 1.15],
+      ['columnDamaged', 7.5, 1.5, 0.9, 0.6],
+      ['column', 7.5, 2.9, 0.1, 1.25, Math.PI / 2],
+      ['column', 7.42, -3.4, 1.2, 0.85, Math.PI / 2],
+      ['rubble', 7.35, -1.4, 0.4, 1.6],
+      ['rubble', 7.7, 0.95, -0.8, 1.1],
+      ['rubble', 7.55, -2.95, 0.9, 0.8],
+      // West side.
+      ['columnDamaged', -7.62, 2.2, -0.3, 1.45],
+      ['columnDamaged', -7.7, 0.5, 0.5, 0.85],
+      ['column', -7.6, -2.4, 0.15, 1.35],
+      ['column', -7.5, -0.6, -0.15, 1.2, Math.PI / 2],
+      ['column', -7.45, 3.3, -1.1, 0.8, Math.PI / 2],
+      ['rubble', -7.4, -1.6, -0.5, 1.4],
+      ['rubble', -7.7, 1.4, 0.7, 1],
+      // Along the north wall, under the weathered gap in the parapet.
+      ['columnDamaged', -6.05, -5.4, 0.6, 0.55],
+      ['column', 6.15, -5.4, 1.35, 0.8, Math.PI / 2],
+      ['rubble', -3.75, -5.45, 0.35, 1.15],
+      ['rubble', 6.8, -5.4, -0.25, 0.9],
     ]) {
-      this.placeModel(name, x, 0, z, turn, 3.3);
+      // A toppled shaft rests on its own radius instead of sinking into the flags.
+      add(name, { x, y: tiltX ? 0.1 * scale : 0, z, rotationY: yaw, tiltX, scale });
     }
+
+    for (const [name, placements] of batches) this.placeBatch(name, placements);
 
     const brazierSources = [];
     for (const [x, z] of [
@@ -592,10 +758,10 @@ export class BattleView {
     this.buildEmbers(brazierSources);
     this.buildDust();
 
-    this.placeModel('crate', -9.8, 0, 4.6, 0.4, 0.8);
-    this.placeModel('crate', -9.4, 0, 5.2, -0.2, 0.7);
-    this.placeModel('barrel', 9.8, 0, 4.6, 0, 0.8);
-    this.placeModel('barrel', 9.4, 0, 5.2, 0, 0.7);
+    this.placeModel('crate', -5.6, 0, -5.05, 0.4, 0.72);
+    this.placeModel('crate', -4.85, 0, -5.12, -0.2, 0.62);
+    this.placeModel('barrel', 5.6, 0, -5.05, 0, 0.72);
+    this.placeModel('barrel', 4.85, 0, -5.12, 0, 0.62);
 
     this.marker = new THREE.Mesh(
       new THREE.TorusGeometry(0.42, 0.035, 8, 32),
