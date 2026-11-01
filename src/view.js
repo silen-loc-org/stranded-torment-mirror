@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, PLATFORM_TEXTURE } from './assets.js';
+import { DIRT_TEXTURE, GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES } from './assets.js';
 import * as hex from './hex.js';
 
 const STATUS_COLORS = {
@@ -38,8 +38,8 @@ function shadeTexture(size = 128) {
   const context = canvas.getContext('2d');
   const gradient = context.createLinearGradient(0, 0, size, 0);
   gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  gradient.addColorStop(0.4, 'rgba(0, 0, 0, 0.45)');
-  gradient.addColorStop(0.72, 'rgba(0, 0, 0, 0.78)');
+  gradient.addColorStop(0.32, 'rgba(0, 0, 0, 0.4)');
+  gradient.addColorStop(0.62, 'rgba(0, 0, 0, 0.78)');
   gradient.addColorStop(1, 'rgba(0, 0, 0, 0.95)');
   context.fillStyle = gradient;
   context.fillRect(0, 0, size, size);
@@ -124,6 +124,15 @@ function fabricTexture(size = 128) {
   texture.repeat.set(3, 3);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+/** Small deterministic PRNG so procedural detail is identical on every load. */
+function seeded(seed) {
+  let state = seed;
+  return () => {
+    state = (state * 16807) % 2147483647;
+    return state / 2147483647;
+  };
 }
 
 /** Fine grain used as bump/roughness detail on character materials. */
@@ -221,6 +230,349 @@ function runeTexture(size = 512) {
   return texture;
 }
 
+/** Relief map for the dirt: layered value noise turned into tangent-space normals. */
+function dirtNormalTexture(size = 512) {
+  const random = seeded(9182);
+  const octaves = [6, 12, 24, 48].map((cells, index) => ({
+    cells,
+    amplitude: 0.55 / (index + 1),
+    grid: Array.from({ length: cells * cells }, () => random()),
+  }));
+  const wrap = (value, cells) => ((value % cells) + cells) % cells;
+  const sample = (layer, u, v) => {
+    const fx = u * layer.cells;
+    const fy = v * layer.cells;
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sy = ty * ty * (3 - 2 * ty);
+    const row0 = wrap(y0, layer.cells) * layer.cells;
+    const row1 = wrap(y0 + 1, layer.cells) * layer.cells;
+    const left = wrap(x0, layer.cells);
+    const right = wrap(x0 + 1, layer.cells);
+    const a = layer.grid[row0 + left];
+    const b = layer.grid[row0 + right];
+    const c = layer.grid[row1 + left];
+    const d = layer.grid[row1 + right];
+    return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+  };
+
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let value = 0;
+      for (const layer of octaves) value += sample(layer, x / size, y / size) * layer.amplitude;
+      // Fine grit keeps the surface from looking like soft cloth.
+      value += (random() - 0.5) * 0.06;
+      height[y * size + x] = value;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(size, size);
+  const at = (x, y) => height[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
+  const strength = 3.2;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
+      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      const length = Math.hypot(-dx, -dy, 1);
+      const index = (y * size + x) * 4;
+      image.data[index] = ((-dx / length) * 0.5 + 0.5) * 255;
+      image.data[index + 1] = ((-dy / length) * 0.5 + 0.5) * 255;
+      image.data[index + 2] = ((1 / length) * 0.5 + 0.5) * 255;
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(8, 6.4);
+  texture.colorSpace = THREE.NoColorSpace;
+  return texture;
+}
+
+/** Tileable grit and tiny chips that give the dirt close-up texture. */
+function dirtGrainTexture(size = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const random = seeded(8144);
+  for (let index = 0; index < 1500; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 0.5 + random() * 1.9;
+    const light = random() < 0.45;
+    context.fillStyle = light
+      ? `rgba(232, 208, 172, ${0.16 + random() * 0.28})`
+      : `rgba(36, 25, 16, ${0.18 + random() * 0.34})`;
+    for (const [dx, dy] of [
+      [0, 0],
+      [-size, 0],
+      [size, 0],
+      [0, -size],
+      [0, size],
+    ]) {
+      context.beginPath();
+      context.arc(x + dx, y + dy, radius, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(14, 10);
+  texture.anisotropy = 4;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Stains, cracks and old boot prints that keep the dirt floor from reading flat. */
+function dirtStainTexture(width = 1024, height = 768) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  const random = seeded(7013);
+
+  const blotch = (x, y, radius, color) => {
+    const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    context.fillStyle = gradient;
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fill();
+  };
+
+  // The courtyard is darker where the walls keep the sun off and where feet
+  // have churned the ground.
+  const edge = (gradient) => {
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+  };
+  const top = context.createLinearGradient(0, 0, 0, 140);
+  top.addColorStop(0, 'rgba(34, 22, 15, 0.3)');
+  top.addColorStop(1, 'rgba(34, 22, 15, 0)');
+  edge(top);
+  const bottom = context.createLinearGradient(0, height, 0, height - 140);
+  bottom.addColorStop(0, 'rgba(34, 22, 15, 0.24)');
+  bottom.addColorStop(1, 'rgba(34, 22, 15, 0)');
+  edge(bottom);
+  const left = context.createLinearGradient(0, 0, 150, 0);
+  left.addColorStop(0, 'rgba(34, 22, 15, 0.26)');
+  left.addColorStop(1, 'rgba(34, 22, 15, 0)');
+  edge(left);
+  const right = context.createLinearGradient(width, 0, width - 150, 0);
+  right.addColorStop(0, 'rgba(34, 22, 15, 0.26)');
+  right.addColorStop(1, 'rgba(34, 22, 15, 0)');
+  edge(right);
+
+  for (let index = 0; index < 80; index += 1) {
+    const dark = random() < 0.55;
+    blotch(
+      random() * width,
+      random() * height,
+      28 + random() * 160,
+      dark
+        ? `rgba(50, 33, 21, ${0.05 + random() * 0.11})`
+        : `rgba(224, 196, 158, ${0.04 + random() * 0.08})`,
+    );
+  }
+
+  // Hairline cracks in the baked earth.
+  context.lineCap = 'round';
+  for (let index = 0; index < 24; index += 1) {
+    let x = random() * width;
+    let y = random() * height;
+    context.beginPath();
+    context.moveTo(x, y);
+    const steps = 3 + Math.floor(random() * 5);
+    for (let step = 0; step < steps; step += 1) {
+      x += (random() - 0.5) * 52;
+      y += (random() - 0.5) * 52;
+      context.lineTo(x, y);
+    }
+    context.strokeStyle = `rgba(38, 26, 18, ${0.08 + random() * 0.1})`;
+    context.lineWidth = 0.8 + random() * 1.6;
+    context.stroke();
+  }
+
+  // Two boot trails wander in from the gate side.
+  const trail = (startX, drift, steps) => {
+    for (let step = 0; step < steps; step += 1) {
+      const t = step / steps;
+      const x = startX + drift * Math.sin(t * Math.PI * 1.4) + (random() - 0.5) * 9;
+      const y = 44 + t * (height - 180);
+      const side = step % 2 === 0 ? -5 : 5;
+      context.save();
+      context.translate(x + side, y);
+      context.rotate((random() - 0.5) * 0.4);
+      context.beginPath();
+      context.ellipse(0, 0, 2.4, 5.2, 0, 0, Math.PI * 2);
+      context.fillStyle = 'rgba(42, 29, 20, 0.16)';
+      context.fill();
+      context.restore();
+    }
+  };
+  trail(width * 0.36, 34, 30);
+  trail(width * 0.42, 26, 24);
+  trail(width * 0.63, -36, 26);
+
+  // Cart ruts run in from the gate and fade into the yard.
+  const rut = (startX, drift) => {
+    const path = new Path2D();
+    for (let step = 0; step <= 40; step += 1) {
+      const t = step / 40;
+      const x = startX + drift * Math.sin(t * Math.PI * 0.8);
+      const y = t * height;
+      if (step === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    context.lineWidth = 7;
+    context.strokeStyle = 'rgba(30, 20, 13, 0.16)';
+    context.stroke(path);
+    context.save();
+    context.translate(2.4, 0);
+    context.lineWidth = 2.4;
+    context.strokeStyle = 'rgba(214, 184, 146, 0.09)';
+    context.stroke(path);
+    context.restore();
+  };
+  rut(width * 0.47, 24);
+  rut(width * 0.53, 24);
+
+  // Grit: tiny dark and pale flecks scattered over the whole yard.
+  for (let index = 0; index < 900; index += 1) {
+    context.fillStyle =
+      random() < 0.4 ? 'rgba(228, 204, 168, 0.16)' : 'rgba(44, 30, 21, 0.16)';
+    context.beginPath();
+    context.arc(random() * width, random() * height, 0.6 + random() * 1.7, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** A clump of dry weeds drawn as blades; mapped onto crossed billboard planes. */
+function grassTuftTexture(size = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const random = seeded(5501);
+  const blades = ['#5d6b32', '#6f7a3c', '#4d5a2a', '#83904b', '#7a6a3c', '#a08b52', '#56622e'];
+
+  // A shadowed root mound anchors the blades in the dirt.
+  const root = context.createRadialGradient(size / 2, size, 1, size / 2, size, size * 0.42);
+  root.addColorStop(0, 'rgba(28, 25, 12, 0.55)');
+  root.addColorStop(1, 'rgba(28, 25, 12, 0)');
+  context.fillStyle = root;
+  context.fillRect(0, size * 0.5, size, size * 0.5);
+
+  context.lineCap = 'round';
+  for (let index = 0; index < 52; index += 1) {
+    const baseX = size * 0.5 + (random() - 0.5) * size * 0.6;
+    const height = size * (0.26 + random() * 0.68);
+    const lean = (random() - 0.5) * size * 0.75;
+    context.globalAlpha = 0.45 + random() * 0.55;
+    context.strokeStyle = blades[Math.floor(random() * blades.length)];
+    context.lineWidth = 1.1 + random() * 2.4;
+    context.beginPath();
+    context.moveTo(baseX, size);
+    context.quadraticCurveTo(
+      baseX + lean * 0.35,
+      size - height * 0.6,
+      baseX + lean,
+      size - height,
+    );
+    context.stroke();
+  }
+  context.globalAlpha = 1;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Two quads crossed at 90°, rooted at y=0, for cheap grass billboards. */
+function crossedPlaneGeometry(size = 1) {
+  const half = size / 2;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [
+        -half, 0, 0, half, 0, 0, half, size, 0, -half, size, 0,
+        0, 0, -half, 0, 0, half, 0, size, half, 0, size, -half,
+      ],
+      3,
+    ),
+  );
+  geometry.setAttribute(
+    'uv',
+    new THREE.Float32BufferAttribute(
+      [0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1],
+      2,
+    ),
+  );
+  geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** A flat hex tile with a bright painted rim, used for selectable cells. */
+function hexTileTexture(size = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const centerX = size / 2;
+  const centerY = size / 2;
+  const radius = size * 0.46;
+  context.beginPath();
+  for (let index = 0; index < 6; index += 1) {
+    const angle = Math.PI / 6 + (index / 6) * Math.PI * 2;
+    const x = centerX + Math.cos(angle) * radius;
+    const y = centerY + Math.sin(angle) * radius;
+    if (index === 0) context.moveTo(x, y);
+    else context.lineTo(x, y);
+  }
+  context.closePath();
+  const fill = context.createRadialGradient(centerX, centerY, radius * 0.15, centerX, centerY, radius);
+  fill.addColorStop(0, 'rgba(255, 255, 255, 0.58)');
+  fill.addColorStop(1, 'rgba(255, 255, 255, 0.32)');
+  context.fillStyle = fill;
+  context.fill();
+  context.lineWidth = size * 0.035;
+  context.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  context.stroke();
+  // An inner hairline reads as a painted tile rather than a flat colour patch.
+  context.lineWidth = size * 0.012;
+  context.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  context.beginPath();
+  for (let index = 0; index < 6; index += 1) {
+    const angle = Math.PI / 6 + (index / 6) * Math.PI * 2;
+    const x = centerX + Math.cos(angle) * radius * 0.78;
+    const y = centerY + Math.sin(angle) * radius * 0.78;
+    if (index === 0) context.moveTo(x, y);
+    else context.lineTo(x, y);
+  }
+  context.closePath();
+  context.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 // The castle kit is modelled at one unit per module, which is as wide as a hex
 // column. The ring is built from courses of those modules so the walls stand at
 // castle height instead of skirting-board height, while the footprint stays put.
@@ -276,9 +628,15 @@ export class BattleView {
     this.dust = null;
     this.embers = null;
     this.rune = null;
-    this.platformTexture = null;
+    this.dirtTexture = null;
+    this.dirtBumpTexture = null;
     this.glowTexture = radialTexture();
     this.runeTexture = runeTexture();
+    this.hexTileTexture = hexTileTexture();
+    this.dirtStainTexture = dirtStainTexture();
+    this.dirtNormalTexture = dirtNormalTexture();
+    this.dirtGrainTexture = dirtGrainTexture();
+    this.grassTuftTexture = grassTuftTexture();
     this.surfaceTexture = surfaceTexture();
     this.fabricTexture = fabricTexture();
     this.environment = null;
@@ -343,10 +701,16 @@ export class BattleView {
     }
 
     try {
-      this.platformTexture = await this.loadTexture(PLATFORM_TEXTURE, 12, 8);
+      this.dirtTexture = await this.loadTexture(DIRT_TEXTURE, 6, 4.5);
+      // The same clods make the relief map, but luminance data must not be
+      // sRGB-decoded the way the albedo is.
+      this.dirtBumpTexture = this.dirtTexture.clone();
+      this.dirtBumpTexture.colorSpace = THREE.NoColorSpace;
+      this.dirtBumpTexture.needsUpdate = true;
     } catch (error) {
-      console.warn('Could not load platform texture', error);
-      this.platformTexture = null;
+      console.warn('Could not load dirt texture', error);
+      this.dirtTexture = null;
+      this.dirtBumpTexture = null;
     }
 
     this.environment = this.buildEnvironment();
@@ -478,7 +842,7 @@ export class BattleView {
     // off the wall's midpoint to line up with whole blocks on both sides.
     const gateZ = segment / 2;
 
-    // The lit flagstones stop under the platform edge. Past the open wall the
+    // The lit courtyard stops under the platform edge. Past the open wall the
     // ground turns to unlit black and the fog takes it, so the Torment walks
     // out of darkness rather than off a lawn.
     const darkEdge = halfWidth - segment;
@@ -608,13 +972,20 @@ export class BattleView {
       add('buttress', { x: -halfWidth + segment / 2, y: 0, z, rotationY: Math.PI, scale: BUTTRESS_SCALE });
     }
 
+    // The courtyard is packed dirt, trodden bare by the garrison. The board's
+    // hex tiles are not part of the floor: they are an overlay drawn only while
+    // a unit is selected (see the state highlights below).
     const platform = new THREE.Mesh(
       new THREE.BoxGeometry(halfWidth * 2 - 0.1, 0.28, halfDepth * 2 - 0.1),
       new THREE.MeshStandardMaterial({
-        color: 0x6f6070,
-        map: this.platformTexture,
-        roughness: 0.94,
-        metalness: 0.05,
+        color: 0xb39a7b,
+        map: this.dirtTexture,
+        bumpMap: this.dirtBumpTexture,
+        bumpScale: 0.035,
+        normalMap: this.dirtNormalTexture,
+        normalScale: new THREE.Vector2(1.3, 1.3),
+        roughness: 1,
+        metalness: 0,
       }),
     );
     platform.position.y = -0.12;
@@ -622,70 +993,250 @@ export class BattleView {
     platform.castShadow = true;
     this.scene.add(platform);
 
-    // The open side sits in a pool of shadow, so even the near enemy tiles read
-    // as the edge of the dark rather than a lit courtyard. The veil fades in
-    // from the middle of the field and lies just above the flagstones.
+    // The open side sits in a pool of shadow, so even the near enemy ground
+    // reads as the edge of the dark rather than a lit courtyard. The veil fades
+    // in from the middle of the field and lies just above the dirt.
     const shade = new THREE.Mesh(
-      new THREE.PlaneGeometry(halfWidth - 1.5, halfDepth * 2 - 0.1),
+      new THREE.PlaneGeometry(halfWidth, halfDepth * 2 - 0.1),
       new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false }),
     );
     shade.rotation.x = -Math.PI / 2;
-    shade.position.set(halfWidth - (halfWidth - 1.5) / 2, 0.055, 0);
+    shade.position.set(halfWidth / 2, 0.055, 0);
     shade.renderOrder = 1;
     this.scene.add(shade);
 
-    const tileGeometry = new THREE.CylinderGeometry(hex.TILE_RADIUS, hex.TILE_RADIUS, 0.1, 6);
-    const highlightGeometry = new THREE.CylinderGeometry(hex.TILE_RADIUS - 0.03, hex.TILE_RADIUS - 0.03, 0.02, 6);
-    const tileTexture = this.groundTexture ? this.groundTexture.clone() : null;
-    if (tileTexture) {
-      tileTexture.repeat.set(1, 1);
-      tileTexture.wrapS = THREE.RepeatWrapping;
-      tileTexture.wrapT = THREE.RepeatWrapping;
-      tileTexture.needsUpdate = true;
-    }
-    const zonePalette = {
-      enemy: { colors: [0x2c1c33, 0x33203a, 0x271a2f], emissive: 0x2c0b18 },
-      neutral: { colors: [0x383041, 0x3f3649, 0x342c3d], emissive: 0x1d1528 },
-      ally: { colors: [0x393050, 0x42385d, 0x352c49], emissive: 0x281d49 },
-    };
-    const tileMaterials = Object.fromEntries(
-      Object.entries(zonePalette).map(([zone, palette]) => [
-        zone,
-        palette.colors.map(
-          (color) =>
-            new THREE.MeshStandardMaterial({
-              color,
-              map: tileTexture,
-              emissive: palette.emissive,
-              emissiveIntensity: 0.38,
-              roughness: 0.76,
-              metalness: 0.05,
-            }),
-        ),
-      ]),
+    // Crisp grit close to the camera; the dirt map alone goes soft underfoot.
+    const grain = new THREE.Mesh(
+      new THREE.PlaneGeometry(halfWidth * 2 - 0.1, halfDepth * 2 - 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.dirtGrainTexture,
+        transparent: true,
+        opacity: 0.7,
+        roughness: 1,
+        metalness: 0,
+        depthWrite: false,
+      }),
     );
+    grain.rotation.x = -Math.PI / 2;
+    grain.position.y = 0.028;
+    grain.renderOrder = 0.5;
+    this.scene.add(grain);
+
+    // Damp patches, cracks and boot trails sit just above the dirt.
+    const stains = new THREE.Mesh(
+      new THREE.PlaneGeometry(halfWidth * 2 - 0.1, halfDepth * 2 - 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.dirtStainTexture,
+        transparent: true,
+        opacity: 0.9,
+        roughness: 1,
+        metalness: 0,
+        depthWrite: false,
+      }),
+    );
+    stains.rotation.x = -Math.PI / 2;
+    stains.position.y = 0.032;
+    stains.receiveShadow = true;
+    this.scene.add(stains);
+
+    // Loose stones and grit, thicker toward the walls and ruins where the yard
+    // is not swept, fading out of the playable centre.
+    const pebbleRandom = seeded(2459);
+    const pebbles = [];
+    const pebbleColors = [0x7d6a58, 0x94806a, 0x6b5a4a, 0xa08c72, 0x5e5044, 0xb9a98f];
+    const reachX = halfWidth - 0.9;
+    const reachZ = halfDepth - 0.9;
+    for (let index = 0; index < 320; index += 1) {
+      const x = (pebbleRandom() * 2 - 1) * reachX;
+      const z = (pebbleRandom() * 2 - 1) * reachZ;
+      const edge = Math.max(Math.abs(x) / reachX, Math.abs(z) / reachZ);
+      if (pebbleRandom() > 0.1 + edge ** 3 * 1.2) continue;
+      pebbles.push({
+        x,
+        z,
+        size: 0.022 + pebbleRandom() ** 2 * 0.11,
+        spin: pebbleRandom() * Math.PI * 2,
+        tiltX: (pebbleRandom() - 0.5) * 0.6,
+        tiltZ: (pebbleRandom() - 0.5) * 0.6,
+        squash: 0.45 + pebbleRandom() * 0.35,
+        color: pebbleColors[Math.floor(pebbleRandom() * pebbleColors.length)],
+      });
+    }
+
+    // Bigger half-buried blocks collect against the wall footings.
+    for (let index = 0; index < 40; index += 1) {
+      const x = (pebbleRandom() * 2 - 1) * reachX;
+      const z = (pebbleRandom() * 2 - 1) * reachZ;
+      const edge = Math.max(Math.abs(x) / reachX, Math.abs(z) / reachZ);
+      if (edge < 0.7) continue;
+      pebbles.push({
+        x,
+        z,
+        size: 0.13 + pebbleRandom() * 0.18,
+        spin: pebbleRandom() * Math.PI * 2,
+        tiltX: (pebbleRandom() - 0.5) * 0.5,
+        tiltZ: (pebbleRandom() - 0.5) * 0.5,
+        squash: 0.5 + pebbleRandom() * 0.35,
+        color: pebbleColors[Math.floor(pebbleRandom() * pebbleColors.length)],
+      });
+    }
+
+    if (pebbles.length > 0) {
+      const pebbleMesh = new THREE.InstancedMesh(
+        new THREE.DodecahedronGeometry(1, 0),
+        new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, flatShading: true }),
+        pebbles.length,
+      );
+      const position = new THREE.Vector3();
+      const rotation = new THREE.Quaternion();
+      const euler = new THREE.Euler();
+      const scale = new THREE.Vector3();
+      const matrix = new THREE.Matrix4();
+      const color = new THREE.Color();
+      pebbles.forEach((pebble, index) => {
+        position.set(pebble.x, 0.02 + pebble.size * 0.5, pebble.z);
+        euler.set(pebble.tiltX, pebble.spin, pebble.tiltZ, 'YXZ');
+        rotation.setFromEuler(euler);
+        scale.set(pebble.size, pebble.size * pebble.squash, pebble.size);
+        matrix.compose(position, rotation, scale);
+        pebbleMesh.setMatrixAt(index, matrix);
+        pebbleMesh.setColorAt(index, color.setHex(pebble.color));
+      });
+      pebbleMesh.instanceMatrix.needsUpdate = true;
+      pebbleMesh.instanceColor.needsUpdate = true;
+      pebbleMesh.castShadow = true;
+      pebbleMesh.receiveShadow = true;
+      pebbleMesh.computeBoundingSphere();
+      this.scene.add(pebbleMesh);
+    }
+
+    // Weeds push up along the wall footings, out of the fighting line.
+    const tuftRandom = seeded(6607);
+    const tufts = [];
+    for (let index = 0; index < 70; index += 1) {
+      const side = Math.floor(tuftRandom() * 4);
+      const along = tuftRandom() * 2 - 1;
+      const inset = 0.28 + tuftRandom() * 1.05;
+      let x;
+      let z;
+      if (side === 0) {
+        x = along * (halfWidth - 1.1);
+        z = -halfDepth + 0.3 + inset;
+      } else if (side === 1) {
+        x = along * (halfWidth - 1.1);
+        z = halfDepth - 0.3 - inset;
+      } else if (side === 2) {
+        x = -halfWidth + 0.3 + inset;
+        z = along * (halfDepth - 1);
+      } else {
+        x = halfWidth - 0.3 - inset;
+        z = along * (halfDepth - 1);
+      }
+      const height = 0.2 + tuftRandom() * 0.36;
+      tufts.push({
+        x,
+        z,
+        height,
+        width: height * (0.75 + tuftRandom() * 0.4),
+        yaw: tuftRandom() * Math.PI * 2,
+      });
+    }
+    if (tufts.length > 0) {
+      const tuftMesh = new THREE.InstancedMesh(
+        crossedPlaneGeometry(1),
+        new THREE.MeshStandardMaterial({
+          map: this.grassTuftTexture,
+          alphaTest: 0.35,
+          side: THREE.DoubleSide,
+          roughness: 1,
+          metalness: 0,
+        }),
+        tufts.length,
+      );
+      const position = new THREE.Vector3();
+      const rotation = new THREE.Quaternion();
+      const euler = new THREE.Euler();
+      const scale = new THREE.Vector3();
+      const matrix = new THREE.Matrix4();
+      tufts.forEach((tuft, index) => {
+        position.set(tuft.x, 0.02, tuft.z);
+        euler.set(0, tuft.yaw, 0);
+        rotation.setFromEuler(euler);
+        scale.set(tuft.width, tuft.height, tuft.width);
+        matrix.compose(position, rotation, scale);
+        tuftMesh.setMatrixAt(index, matrix);
+      });
+      tuftMesh.instanceMatrix.needsUpdate = true;
+      tuftMesh.receiveShadow = true;
+      tuftMesh.computeBoundingSphere();
+      this.scene.add(tuftMesh);
+    }
+
+    // Dry straw and snapped twigs lie where they fell.
+    const twigRandom = seeded(3313);
+    const twigColors = [0x6b563c, 0x8a7551, 0x5a4630, 0x9c8760];
+    const twigs = [];
+    for (let index = 0; index < 160; index += 1) {
+      const x = (twigRandom() * 2 - 1) * (halfWidth - 1);
+      const z = (twigRandom() * 2 - 1) * (halfDepth - 1);
+      const edge = Math.max(Math.abs(x) / (halfWidth - 1), Math.abs(z) / (halfDepth - 1));
+      if (twigRandom() > 0.18 + edge * edge * 0.9) continue;
+      twigs.push({
+        x,
+        z,
+        length: 0.1 + twigRandom() ** 2 * 0.32,
+        yaw: twigRandom() * Math.PI * 2,
+        color: twigColors[Math.floor(twigRandom() * twigColors.length)],
+      });
+    }
+    if (twigs.length > 0) {
+      const twigMesh = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.012, 0.018, 1, 5),
+        new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }),
+        twigs.length,
+      );
+      const position = new THREE.Vector3();
+      const rotation = new THREE.Quaternion();
+      const euler = new THREE.Euler();
+      const scale = new THREE.Vector3();
+      const matrix = new THREE.Matrix4();
+      const color = new THREE.Color();
+      twigs.forEach((twig, index) => {
+        position.set(twig.x, 0.036, twig.z);
+        euler.set(0, twig.yaw, Math.PI / 2, 'YXZ');
+        rotation.setFromEuler(euler);
+        scale.set(1, twig.length, 1);
+        matrix.compose(position, rotation, scale);
+        twigMesh.setMatrixAt(index, matrix);
+        twigMesh.setColorAt(index, color.setHex(twig.color));
+      });
+      twigMesh.instanceMatrix.needsUpdate = true;
+      twigMesh.instanceColor.needsUpdate = true;
+      twigMesh.receiveShadow = true;
+      twigMesh.computeBoundingSphere();
+      this.scene.add(twigMesh);
+    }
+
+    const tileRadius = hex.TILE_RADIUS - 0.02;
+    // The texture's hex fills 92% of its square canvas, so a square plane of
+    // this size lands the drawn hex exactly on 2R × √3R world units.
+    const tileSize = (tileRadius * 2) / 0.92;
+    const highlightGeometry = new THREE.PlaneGeometry(tileSize, tileSize);
 
     for (const cell of hex.allHexes()) {
       const point = hex.center(cell);
-      const zone = cell.column <= 2 ? 'ally' : cell.column >= hex.COLUMNS - 3 ? 'enemy' : 'neutral';
-      const variant = (cell.column * 3 + cell.row * 5) % 3;
-      const tile = new THREE.Mesh(tileGeometry, tileMaterials[zone][variant]);
-      tile.position.set(point.x, 0, point.z);
-      tile.rotation.y = Math.PI / 6;
-      tile.receiveShadow = true;
-      this.scene.add(tile);
-
       const highlight = new THREE.Mesh(
         highlightGeometry,
         new THREE.MeshBasicMaterial({
           color: 0xffffff,
+          map: this.hexTileTexture,
           transparent: true,
-          opacity: 0.4,
+          opacity: 0.55,
           depthWrite: false,
         }),
       );
-      highlight.position.set(point.x, 0.07, point.z);
-      highlight.rotation.y = Math.PI / 6;
+      highlight.position.set(point.x, 0.08, point.z);
+      highlight.rotation.x = -Math.PI / 2;
       highlight.visible = false;
       highlight.renderOrder = 2;
       this.scene.add(highlight);
@@ -1157,7 +1708,7 @@ export class BattleView {
   buildHeroUnit(unit, source) {
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
-    group.rotation.y = unit.team === 'allies' ? Math.PI / 2 : -Math.PI / 2;
+    group.rotation.y = -Math.PI / 2;
 
     // A soft contact shadow grounds the model on the lit tiles.
     const shadow = new THREE.Mesh(
@@ -1495,7 +2046,7 @@ export class BattleView {
     return visual;
   }
 
-  /** Builds an armoured Torment silhouette from primitives. */
+  /** Builds an armoured male Torment figure from primitives. Its front is local +z. */
   buildTormentFigure(unit) {
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
@@ -1518,89 +2069,130 @@ export class BattleView {
       emissive: color.clone().multiplyScalar(0.4),
       emissiveIntensity: 0.45,
     });
+    const cloth = new THREE.MeshStandardMaterial({
+      color: color.clone().multiplyScalar(0.32),
+      roughness: 0.8,
+      metalness: 0.04,
+    });
     armor.envMap = this.environment;
     armor.envMapIntensity = 1.2;
     trim.envMap = this.environment;
     trim.envMapIntensity = 1.5;
     dark.envMap = this.environment;
     dark.envMapIntensity = 0.7;
+    cloth.envMap = this.environment;
+    cloth.envMapIntensity = 0.5;
     const eye = new THREE.MeshBasicMaterial({ color: 0xff5a6a });
 
-    const add = (geometry, material, x, y, z) => {
+    const add = (geometry, material, x, y, z, { rot, scale } = {}) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
+      if (rot) mesh.rotation.set(...rot);
+      if (scale) mesh.scale.set(...scale);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
       return mesh;
     };
+    const ball = (radius, material, x, y, z, scale) =>
+      add(new THREE.SphereGeometry(radius, 12, 9), material, x, y, z, { scale });
 
     let height = 1.2;
     if (unit.shape === 'brute') {
       for (const side of [-1, 1]) {
-        add(new THREE.CylinderGeometry(0.11, 0.09, 0.5, 6), dark, side * 0.19, 0.25, 0);
-        add(new THREE.BoxGeometry(0.22, 0.1, 0.3), dark, side * 0.19, 0.05, 0.06);
+        add(new THREE.CapsuleGeometry(0.12, 0.42, 4, 10), cloth, side * 0.2, 0.5, 0);
+        add(new THREE.CylinderGeometry(0.13, 0.12, 0.36, 10), armor, side * 0.2, 0.4, 0.02);
+        add(new THREE.BoxGeometry(0.26, 0.2, 0.36), dark, side * 0.2, 0.1, 0.05);
       }
-      add(new THREE.BoxGeometry(0.64, 0.62, 0.46), armor, 0, 0.78, 0);
-      add(new THREE.BoxGeometry(0.5, 0.4, 0.06), trim, 0, 0.82, 0.24);
+      ball(0.27, dark, 0, 0.82, 0, [1.05, 0.6, 0.85]);
+      ball(0.36, armor, 0, 1.16, 0, [1.0, 1.08, 0.78]);
+      for (const y of [1.05, 1.17, 1.29]) add(new THREE.BoxGeometry(0.42, 0.05, 0.06), trim, 0, y, 0.27);
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.21, 10, 8), armor, side * 0.4, 1.0, 0);
-        add(new THREE.CylinderGeometry(0.1, 0.09, 0.5, 6), dark, side * 0.47, 0.68, 0.02);
-        add(new THREE.SphereGeometry(0.13, 8, 6), trim, side * 0.47, 0.42, 0.05);
+        ball(0.2, armor, side * 0.44, 1.4, 0, [0.9, 0.75, 1.0]);
+        add(new THREE.ConeGeometry(0.05, 0.2, 6), trim, side * 0.44, 1.56, 0, { rot: [0, 0, -side * 0.35] });
+        add(new THREE.CapsuleGeometry(0.1, 0.42, 4, 10), dark, side * 0.46, 1.02, 0.02);
+        add(new THREE.CylinderGeometry(0.11, 0.1, 0.3, 10), armor, side * 0.47, 0.9, 0.03);
+        ball(0.12, dark, side * 0.48, 0.66, 0.06);
       }
-      add(new THREE.SphereGeometry(0.17, 10, 8), armor, 0, 1.22, 0);
+      add(new THREE.CylinderGeometry(0.15, 0.17, 0.16, 10), dark, 0, 1.56, 0);
+      ball(0.19, armor, 0, 1.66, 0, [1.0, 1.08, 1.05]);
+      add(new THREE.BoxGeometry(0.24, 0.2, 0.07), dark, 0, 1.6, 0.17);
       for (const side of [-1, 1]) {
-        const horn = add(new THREE.ConeGeometry(0.055, 0.32, 6), trim, side * 0.13, 1.42, 0);
-        horn.rotation.z = -side * 0.45;
-        add(new THREE.SphereGeometry(0.035, 6, 6), eye, side * 0.07, 1.22, 0.15);
+        add(new THREE.SphereGeometry(0.03, 6, 6), eye, side * 0.07, 1.7, 0.19);
+        add(new THREE.ConeGeometry(0.06, 0.36, 6), trim, side * 0.17, 1.84, 0, { rot: [0, 0, -side * 0.5] });
       }
-      const haft = add(new THREE.CylinderGeometry(0.028, 0.028, 1.15, 5), dark, 0.63, 0.8, 0.06);
-      haft.rotation.z = -0.12;
-      const axe = add(new THREE.BoxGeometry(0.32, 0.28, 0.1), trim, 0.72, 1.33, 0.06);
-      axe.rotation.z = -0.12;
-      height = 1.7;
+      add(new THREE.CylinderGeometry(0.035, 0.035, 1.7, 6), dark, 0.5, 0.9, 0.08);
+      add(new THREE.BoxGeometry(0.06, 0.42, 0.34), trim, 0.5, 1.6, 0.25);
+      height = 1.86;
     } else if (unit.shape === 'spire') {
-      add(new THREE.ConeGeometry(0.29, 0.98, 8), armor, 0, 0.49, 0);
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.09, 8, 6), trim, side * 0.2, 0.82, 0);
+        add(new THREE.CapsuleGeometry(0.06, 0.5, 4, 8), cloth, side * 0.1, 0.44, 0);
+        add(new THREE.BoxGeometry(0.14, 0.13, 0.28), dark, side * 0.1, 0.07, 0.04);
       }
-      add(new THREE.SphereGeometry(0.115, 8, 6), dark, 0, 1.06, 0.02);
-      add(new THREE.ConeGeometry(0.17, 0.42, 8), armor, 0, 1.22, 0);
+      add(new THREE.BoxGeometry(0.34, 0.07, 0.24), dark, 0, 0.8, 0);
+      add(new THREE.BoxGeometry(0.06, 0.08, 0.03), trim, 0, 0.8, 0.13);
+      ball(0.16, dark, 0, 1.0, 0, [0.92, 1.18, 0.7]);
+      add(new THREE.BoxGeometry(0.2, 0.22, 0.04), armor, 0, 1.04, 0.12);
+      add(new THREE.BoxGeometry(0.05, 0.44, 0.03), trim, 0.06, 0.98, 0.13, { rot: [0, 0, -0.45] });
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.022, 6, 6), eye, side * 0.045, 1.07, 0.1);
+        ball(0.075, dark, side * 0.19, 1.15, 0, [1, 0.9, 1]);
+        add(new THREE.CylinderGeometry(0.05, 0.045, 0.12, 8), armor, side * 0.24, 0.8, 0.02);
       }
-      const bow = add(new THREE.TorusGeometry(0.3, 0.018, 5, 18, Math.PI), trim, -0.31, 0.85, 0.06);
-      bow.rotation.z = -Math.PI / 2;
-      bow.rotation.y = 0.15;
-      add(new THREE.CylinderGeometry(0.006, 0.006, 0.6, 4), dark, -0.31, 0.85, 0.06);
-      const quiver = add(new THREE.CylinderGeometry(0.06, 0.05, 0.32, 6), dark, 0.2, 0.92, -0.15);
-      quiver.rotation.z = -0.35;
-      height = 1.42;
+      add(new THREE.CapsuleGeometry(0.045, 0.3, 4, 8), dark, -0.23, 0.94, 0);
+      add(new THREE.CapsuleGeometry(0.045, 0.26, 4, 8), dark, 0.26, 1.0, 0.08, { rot: [-0.7, 0, 0] });
+      ball(0.05, dark, 0.34, 1.0, 0.16);
+      add(new THREE.TorusGeometry(0.42, 0.018, 5, 18, Math.PI), trim, 0.36, 1.0, 0.18, {
+        rot: [0, Math.PI / 2, Math.PI / 2],
+      });
+      add(new THREE.CylinderGeometry(0.004, 0.004, 0.84, 4), dark, 0.36, 1.0, 0.18);
+      add(new THREE.CylinderGeometry(0.008, 0.008, 0.6, 4), dark, 0.36, 1.0, 0.5, { rot: [Math.PI / 2, 0, 0] });
+      add(new THREE.ConeGeometry(0.02, 0.08, 4), trim, 0.36, 1.0, 0.82, { rot: [Math.PI / 2, 0, 0] });
+      add(new THREE.CylinderGeometry(0.05, 0.045, 0.42, 8), dark, -0.12, 1.1, -0.14, { rot: [0, 0, 0.25] });
+      add(new THREE.ConeGeometry(0.02, 0.04, 4), trim, -0.11, 1.36, -0.13);
+      add(new THREE.ConeGeometry(0.16, 0.36, 10), armor, 0, 1.4, 0);
+      ball(0.11, dark, 0, 1.3, 0);
+      add(new THREE.BoxGeometry(0.2, 0.14, 0.05), dark, 0, 1.27, 0.13);
+      for (const side of [-1, 1]) {
+        add(new THREE.SphereGeometry(0.02, 6, 6), eye, side * 0.05, 1.31, 0.165);
+      }
+      height = 1.6;
     } else {
       for (const side of [-1, 1]) {
-        add(new THREE.CylinderGeometry(0.06, 0.05, 0.4, 6), dark, side * 0.09, 0.2, 0);
-        add(new THREE.BoxGeometry(0.14, 0.08, 0.24), dark, side * 0.09, 0.04, 0.04);
+        add(new THREE.CapsuleGeometry(0.07, 0.4, 4, 8), cloth, side * 0.11, 0.42, 0);
+        add(new THREE.CylinderGeometry(0.085, 0.075, 0.36, 8), armor, side * 0.11, 0.38, 0);
+        add(new THREE.BoxGeometry(0.16, 0.16, 0.3), dark, side * 0.11, 0.08, 0.05);
       }
-      add(new THREE.CylinderGeometry(0.16, 0.21, 0.5, 8), armor, 0, 0.62, 0);
-      add(new THREE.TorusGeometry(0.185, 0.025, 4, 12), trim, 0, 0.4, 0).rotation.x = Math.PI / 2;
+      ball(0.17, dark, 0, 0.8, 0, [1.1, 0.6, 0.85]);
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.12, 8, 6), trim, side * 0.255, 0.82, 0);
-        const arm = add(new THREE.CylinderGeometry(0.045, 0.04, 0.4, 6), dark, side * 0.32, 0.6, 0.03);
-        arm.rotation.z = side * 0.18;
+        add(new THREE.BoxGeometry(0.13, 0.22, 0.04), armor, side * 0.1, 0.66, 0.14, { rot: [0, 0, -side * 0.08] });
       }
-      add(new THREE.SphereGeometry(0.13, 10, 8), armor, 0, 0.99, 0);
-      add(new THREE.BoxGeometry(0.17, 0.035, 0.03), eye, 0, 1.0, 0.12);
-      const shaft = add(new THREE.CylinderGeometry(0.016, 0.016, 1.45, 5), dark, 0.37, 0.8, 0.03);
-      shaft.rotation.z = 0.08;
-      const tip = add(new THREE.ConeGeometry(0.05, 0.2, 5), trim, 0.43, 1.58, 0.03);
-      tip.rotation.z = 0.08;
-      height = 1.22;
+      ball(0.19, armor, 0, 1.0, 0, [1.05, 1.1, 0.8]);
+      add(new THREE.BoxGeometry(0.06, 0.3, 0.03), trim, 0, 1.0, 0.16);
+      add(new THREE.BoxGeometry(0.3, 0.05, 0.04), trim, 0, 0.84, 0.14);
+      for (const side of [-1, 1]) {
+        ball(0.1, armor, side * 0.22, 1.16, 0, [1, 0.8, 1]);
+        add(new THREE.ConeGeometry(0.035, 0.12, 5), trim, side * 0.22, 1.27, 0, { rot: [0, 0, -side * 0.25] });
+        add(new THREE.CapsuleGeometry(0.05, 0.3, 4, 8), dark, side * 0.26, 0.92, 0, { rot: [0, 0, -side * 0.1] });
+        ball(0.06, armor, side * 0.28, 0.7, 0.03);
+      }
+      add(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 8), dark, 0, 1.23, 0);
+      ball(0.13, armor, 0, 1.33, 0, [0.95, 1.08, 1.05]);
+      add(new THREE.BoxGeometry(0.16, 0.09, 0.07), dark, 0, 1.3, 0.1);
+      add(new THREE.BoxGeometry(0.14, 0.016, 0.02), eye, 0, 1.33, 0.14);
+      add(new THREE.ConeGeometry(0.03, 0.2, 5), trim, 0, 1.52, -0.02);
+      add(new THREE.BoxGeometry(0.3, 0.4, 0.04), armor, -0.2, 0.9, 0.2);
+      ball(0.05, trim, -0.2, 0.9, 0.23);
+      add(new THREE.BoxGeometry(0.035, 0.52, 0.06), trim, 0.32, 1.0, 0.1, { rot: [0.25, 0, 0] });
+      add(new THREE.BoxGeometry(0.14, 0.03, 0.05), dark, 0.32, 0.74, 0.1);
+      add(new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6), dark, 0.32, 0.68, 0.1);
+      height = 1.5;
     }
 
     const flashMaterials = [
       { material: armor, baseEmissive: armor.emissive.clone(), baseIntensity: 0.35 },
       { material: dark, baseEmissive: dark.emissive.clone(), baseIntensity: 0.35 },
       { material: trim, baseEmissive: trim.emissive.clone(), baseIntensity: 0.45 },
+      { material: cloth, baseEmissive: cloth.emissive.clone(), baseIntensity: 0 },
     ];
     return { group, flashMaterials, height };
   }
@@ -2044,6 +2636,7 @@ export class BattleView {
     this.updateAmbient(dt);
     if (!snapshot?.battle) {
       this.marker.visible = false;
+      for (const mesh of this.highlights.values()) mesh.visible = false;
       for (const visual of this.unitVisuals.values()) visual.group.visible = false;
       return;
     }
@@ -2197,25 +2790,28 @@ export class BattleView {
     const targetSet = new Set(this.targets.map(hex.key));
     const currentKey = currentUnit ? hex.key(currentUnit.hex) : null;
     const hoverKey = hover ? hex.key(hover) : null;
+    // The hex tiles are an overlay, not the floor: they only appear while a
+    // heroine is selected and the player is choosing where to act.
+    const selecting = snapshot.screen === 'battle' && Boolean(battle.isPlayerTurn);
 
     for (const [key, mesh] of this.highlights) {
       let color = null;
-      let opacity = 0.4;
-      if (key === hoverKey) {
+      let opacity = 0.6;
+      if (selecting && key === hoverKey) {
         color = 0xffe7a3;
-        opacity = 0.6;
-      } else if (targetSet.has(key)) {
+        opacity = 0.9;
+      } else if (selecting && targetSet.has(key)) {
         color = 0x8fe0ff;
-        opacity = 0.55;
-      } else if (reachable.has(key)) {
+        opacity = 0.85;
+      } else if (selecting && reachable.has(key)) {
         color = 0x6fe08f;
-        opacity = 0.4;
-      } else if (attackableHexes.has(key)) {
+        opacity = 0.7;
+      } else if (selecting && attackableHexes.has(key)) {
         color = 0xff6b7a;
-        opacity = 0.55;
-      } else if (key === currentKey) {
+        opacity = 0.85;
+      } else if (selecting && key === currentKey) {
         color = 0xd9b566;
-        opacity = 0.3;
+        opacity = 0.6;
       }
       mesh.visible = color !== null;
       if (color !== null) {
