@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, PLATFORM_TEXTURE } from './assets.js';
+import { GROUND_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, PLATFORM_TEXTURE, VILLAGE_GROUND_TEXTURE, VILLAGE_PATH_TEXTURE, VILLAGE_WATER_TEXTURE } from './assets.js';
 import * as hex from './hex.js';
 
 const STATUS_COLORS = {
@@ -219,6 +219,18 @@ const GATE_SCALE = 1.5; // gatehouse block; a multiple of the segment so it tile
 const GATE_TOWER_OFFSET = 2; // from the gate centre to the towers that flank it
 const BUTTRESS_SCALE = 1.4; // wall-detail pilaster; stops short of the wall head
 
+// The village is a separate scene behind the menu, so the battle scene stays
+// exactly as it is. Its defended wall is the village border; the three
+// encounters are anchored to points along it.
+const VILLAGE_WALL_Z = -13;
+const VILLAGE_WALL_SCALE = 1.3; // one kit module per 1.3 units
+const VILLAGE_WALL_COURSES = 2; // stone courses under the battlement walk
+const VILLAGE_WALL_ACROSS = 26; // modules along the curtain wall
+const VILLAGE_GATE_SCALE = VILLAGE_WALL_SCALE * 2; // gatehouse, two modules wide
+const VILLAGE_TOWER_SCALE = 1.5;
+const VILLAGE_TOWER_COURSES = 2;
+const VILLAGE_TINT = 0xd9b696; // dusk warmth multiplied into the unlit kit textures
+
 export class BattleView {
   constructor(canvas) {
     this.canvas = canvas;
@@ -246,6 +258,7 @@ export class BattleView {
     this.time = 0;
     this.cardAt = -Infinity;
     this.serial = -1;
+    this.screen = 'menu';
     this.models = {};
     this.heroModels = {};
     this.heroAnimations = {};
@@ -269,6 +282,15 @@ export class BattleView {
     this.targets = [];
     this.hover = null;
     this.marker = null;
+    this.villageScene = null;
+    this.villageCamera = null;
+    this.villageAnchors = [];
+    this.villageLanterns = [];
+    this.villageTime = 0;
+    this.villageGroundTexture = null;
+    this.villagePathTexture = null;
+    this.villageWaterTexture = null;
+    this.villageWater = null;
     this.raycaster = new THREE.Raycaster();
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.06);
 
@@ -279,6 +301,10 @@ export class BattleView {
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
+      if (this.villageCamera) {
+        this.villageCamera.aspect = window.innerWidth / window.innerHeight;
+        this.villageCamera.updateProjectionMatrix();
+      }
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
   }
@@ -333,9 +359,23 @@ export class BattleView {
       this.platformTexture = null;
     }
 
+    this.villageGroundTexture = await this.loadOptionalTexture(VILLAGE_GROUND_TEXTURE, 70, 70);
+    this.villagePathTexture = await this.loadOptionalTexture(VILLAGE_PATH_TEXTURE, 1, 14);
+    this.villageWaterTexture = await this.loadOptionalTexture(VILLAGE_WATER_TEXTURE, 4, 4);
+
     this.environment = this.buildEnvironment();
     this.buildLighting();
     this.buildArena();
+    this.buildVillage();
+  }
+
+  async loadOptionalTexture(path, repeatX, repeatY) {
+    try {
+      return await this.loadTexture(path, repeatX, repeatY);
+    } catch (error) {
+      console.warn(`Could not load texture ${path}`, error);
+      return null;
+    }
   }
 
   buildEnvironment() {
@@ -414,7 +454,7 @@ export class BattleView {
    * ring repeats the same handful of blocks hundreds of times, so batching them
    * keeps the draw calls flat as the walls get taller.
    */
-  placeBatch(name, placements) {
+  placeBatch(name, placements, target = this.scene) {
     const model = this.models[name];
     if (!model || placements.length === 0) return;
     model.updateMatrixWorld(true);
@@ -436,7 +476,9 @@ export class BattleView {
         // Yaw first, then tip the piece over; ruins lie where they fell.
         euler.set(place.tiltX ?? 0, place.rotationY ?? 0, place.tiltZ ?? 0, 'YXZ');
         rotation.setFromEuler(euler);
-        scale.setScalar(place.scale ?? 1);
+        const size = place.scale ?? 1;
+        if (Array.isArray(size)) scale.set(size[0], size[1] ?? size[0], size[2] ?? size[0]);
+        else scale.setScalar(size);
         matrix.compose(position, rotation, scale).multiply(mesh.matrixWorld);
         batch.setMatrixAt(index, matrix);
       });
@@ -444,7 +486,7 @@ export class BattleView {
       batch.castShadow = true;
       batch.receiveShadow = true;
       batch.computeBoundingSphere();
-      this.scene.add(batch);
+      target.add(batch);
     }
   }
 
@@ -771,6 +813,552 @@ export class BattleView {
     this.marker.position.y = 0.15;
     this.marker.visible = false;
     this.scene.add(this.marker);
+  }
+
+  // ---------------------------------------------------------------- village
+
+  /**
+   * The menu is a place, not a panel: a walled village assembled from the same
+   * castle kit as the arena. It lives in its own scene so the battlefield, its
+   * lighting and its wall ring are untouched.
+   */
+  buildVillage() {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1016);
+    scene.fog = new THREE.Fog(0x2b1a1d, 40, 104);
+    this.villageScene = scene;
+
+    const camera = new THREE.PerspectiveCamera(
+      40,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      220,
+    );
+    camera.position.set(2.5, 9, 22);
+    camera.lookAt(-0.5, 2.2, -6);
+    this.villageCamera = camera;
+
+    const root = new THREE.Group();
+    scene.add(root);
+
+    this.buildVillageGround(root);
+    this.buildVillageLighting(scene);
+
+    const batches = new Map();
+    const add = (name, place) => {
+      const placements = batches.get(name);
+      if (placements) placements.push(place);
+      else batches.set(name, [place]);
+    };
+
+    this.buildVillageWall(add);
+    this.buildVillageHouses(add);
+    this.buildVillageProps(add);
+
+    for (const [name, placements] of batches) this.placeVillageBatch(name, placements, root);
+    this.buildVillageAnchors(root);
+  }
+
+  /** Batches kit modules into instanced draws, warmed to the village dusk. */
+  placeVillageBatch(name, placements, target) {
+    const model = this.models[name];
+    if (!model || placements.length === 0) return;
+    model.updateMatrixWorld(true);
+
+    const tint = new THREE.Color(VILLAGE_TINT);
+    const meshes = [];
+    model.traverse((object) => {
+      if (object.isMesh) meshes.push(object);
+    });
+
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scale = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    for (const mesh of meshes) {
+      const material = mesh.material.clone();
+      material.side = THREE.DoubleSide;
+      if (material.color) material.color.multiply(tint);
+      const batch = new THREE.InstancedMesh(mesh.geometry, material, placements.length);
+      placements.forEach((place, index) => {
+        position.set(place.x, place.y, place.z);
+        euler.set(place.tiltX ?? 0, place.rotationY ?? 0, place.tiltZ ?? 0, 'YXZ');
+        rotation.setFromEuler(euler);
+        const size = place.scale ?? 1;
+        if (Array.isArray(size)) scale.set(size[0], size[1] ?? size[0], size[2] ?? size[0]);
+        else scale.setScalar(size);
+        matrix.compose(position, rotation, scale).multiply(mesh.matrixWorld);
+        batch.setMatrixAt(index, matrix);
+      });
+      batch.instanceMatrix.needsUpdate = true;
+      batch.castShadow = true;
+      batch.receiveShadow = true;
+      batch.computeBoundingSphere();
+      target.add(batch);
+    }
+  }
+
+  buildVillageGround(root) {
+    const groundMaterial = new THREE.MeshStandardMaterial({
+      color: 0xbfa87c,
+      map: this.villageGroundTexture,
+      roughness: 1,
+      metalness: 0,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.06;
+    ground.receiveShadow = true;
+    root.add(ground);
+
+    // The road runs from the gatehouse through the middle of the village.
+    const pathMaterial = new THREE.MeshStandardMaterial({
+      color: 0x9f937c,
+      map: this.villagePathTexture,
+      roughness: 1,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.82,
+    });
+    const path = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 34), pathMaterial);
+    path.rotation.x = -Math.PI / 2;
+    path.position.set(0, 0.004, -1);
+    path.receiveShadow = true;
+    root.add(path);
+
+    if (this.villageWaterTexture) {
+      const waterMaterial = new THREE.MeshStandardMaterial({
+        color: 0x5c7a78,
+        map: this.villageWaterTexture,
+        roughness: 0.32,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.96,
+      });
+      const pond = new THREE.Mesh(new THREE.CircleGeometry(3.4, 40), waterMaterial);
+      pond.rotation.x = -Math.PI / 2;
+      pond.position.set(-14.2, 0.012, 5.4);
+      pond.receiveShadow = true;
+      root.add(pond);
+      this.villageWater = waterMaterial;
+    }
+  }
+
+  buildVillageLighting(scene) {
+    scene.add(new THREE.HemisphereLight(0xffb98a, 0x2a1820, 1.5));
+    scene.add(new THREE.AmbientLight(0x593b3a, 0.6));
+
+    const sun = new THREE.DirectionalLight(0xffc58d, 3.2);
+    sun.position.set(-16, 20, 14);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -30;
+    sun.shadow.camera.right = 30;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -24;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 80;
+    sun.shadow.bias = -0.0008;
+    scene.add(sun);
+
+    // The mist beyond the wall stays cold, so the village edge reads against it.
+    const moon = new THREE.DirectionalLight(0x8f9bd8, 0.7);
+    moon.position.set(12, 9, -18);
+    scene.add(moon);
+
+    // A warm front fill keeps the near street and the house fronts from sinking
+    // into the dusk.
+    const fill = new THREE.DirectionalLight(0xffb27a, 1.15);
+    fill.position.set(7, 12, 20);
+    scene.add(fill);
+
+    for (const [x, z, height] of [
+      [-2.6, -10.6, 2.9],
+      [2.6, -10.6, 2.9],
+      [-5.2, -3.4, 2.6],
+      [5.4, 0.6, 2.6],
+      [-5.4, 6.2, 2.5],
+    ]) {
+      this.buildVillageLantern(x, z, height);
+    }
+  }
+
+  buildVillageLantern(x, z, height) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const wood = new THREE.MeshStandardMaterial({ color: 0x543a2a, roughness: 0.9 });
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, height, 6), wood);
+    post.position.y = height / 2;
+    post.castShadow = true;
+    group.add(post);
+
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.08), wood);
+    arm.position.set(0.23, height - 0.12, 0);
+    group.add(arm);
+
+    const glass = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffd58a }),
+    );
+    glass.position.set(0.46, height - 0.3, 0);
+    group.add(glass);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.glowTexture,
+        color: 0xff9a48,
+        transparent: true,
+        opacity: 0.6,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.position.copy(glass.position);
+    glow.scale.set(1.8, 1.8, 1);
+    group.add(glow);
+
+    const light = new THREE.PointLight(0xffa050, 16, 10, 2);
+    light.position.copy(glass.position);
+    group.add(light);
+
+    this.villageScene.add(group);
+    this.villageLanterns.push({
+      light,
+      glow,
+      base: 16,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  buildVillageWall(add) {
+    const segment = VILLAGE_WALL_SCALE;
+    const half = (VILLAGE_WALL_ACROSS * segment) / 2;
+    const gateHalf = VILLAGE_GATE_SCALE / 2;
+    const wallTop = VILLAGE_WALL_COURSES * segment;
+
+    for (let course = 0; course < VILLAGE_WALL_COURSES; course += 1) {
+      const y = course * segment;
+      for (let i = 0; i < VILLAGE_WALL_ACROSS; i += 1) {
+        const x = -half + segment / 2 + i * segment;
+        // The gatehouse stands in for the wall blocks it replaces.
+        if (y < VILLAGE_GATE_SCALE && Math.abs(x) < gateHalf - 1e-6) continue;
+        add('wall', { x, y, z: VILLAGE_WALL_Z, rotationY: 0, scale: segment });
+      }
+    }
+
+    // Merlons cap the wall head along its outer lip. The gaps are weather.
+    const parapet = segment * 2;
+    const parapetInset = 0.6 * parapet - segment / 2;
+    for (let i = 0; i < VILLAGE_WALL_ACROSS / 2; i += 1) {
+      if (i === 5 || i === 9) continue;
+      const x = -half + parapet / 2 + i * parapet;
+      add('battlement', {
+        x,
+        y: wallTop,
+        z: VILLAGE_WALL_Z + parapetInset,
+        rotationY: 0,
+        scale: parapet,
+      });
+    }
+
+    add('gate', { x: 0, y: 0, z: VILLAGE_WALL_Z, rotationY: 0, scale: VILLAGE_GATE_SCALE });
+
+    // Corner towers, and a tower either side of the gate.
+    for (const [x, scale] of [
+      [-half, VILLAGE_TOWER_SCALE],
+      [half, VILLAGE_TOWER_SCALE],
+      [-3.4, VILLAGE_TOWER_SCALE * 0.92],
+      [3.4, VILLAGE_TOWER_SCALE * 0.92],
+    ]) {
+      let y = 0;
+      add('towerBase', { x, y, z: VILLAGE_WALL_Z, rotationY: 0, scale });
+      y += scale;
+      for (let course = 0; course < VILLAGE_TOWER_COURSES; course += 1) {
+        add('tower', {
+          x,
+          y,
+          z: VILLAGE_WALL_Z,
+          rotationY: (course % 2) * (Math.PI / 4),
+          scale,
+        });
+        y += scale;
+      }
+      add('towerEdge', { x, y, z: VILLAGE_WALL_Z, rotationY: Math.PI / 8, scale });
+      y += 0.4 * scale;
+      add('towerTop', { x, y, z: VILLAGE_WALL_Z, rotationY: Math.PI / 8, scale });
+    }
+
+    // Short return walls close the village at both sides, so the border reads
+    // as a defended enclosure rather than a backdrop.
+    const returnLength = 4;
+    for (let j = 0; j < returnLength; j += 1) {
+      const z = VILLAGE_WALL_Z + segment / 2 + j * segment;
+      for (let course = 0; course < VILLAGE_WALL_COURSES; course += 1) {
+        add('wall', {
+          x: -half,
+          y: course * segment,
+          z,
+          rotationY: Math.PI / 2,
+          scale: segment,
+        });
+        add('wall', {
+          x: half,
+          y: course * segment,
+          z,
+          rotationY: -Math.PI / 2,
+          scale: segment,
+        });
+      }
+      add('battlement', {
+        x: -half + parapetInset,
+        y: wallTop,
+        z,
+        rotationY: Math.PI / 2,
+        scale: parapet,
+      });
+      add('battlement', {
+        x: half - parapetInset,
+        y: wallTop,
+        z,
+        rotationY: -Math.PI / 2,
+        scale: parapet,
+      });
+    }
+
+    for (const [x, z] of [
+      [-half, VILLAGE_WALL_Z + returnLength * segment],
+      [half, VILLAGE_WALL_Z + returnLength * segment],
+    ]) {
+      let y = 0;
+      add('towerBase', { x, y, z, rotationY: 0, scale: VILLAGE_TOWER_SCALE * 0.8 });
+      y += VILLAGE_TOWER_SCALE * 0.8;
+      add('tower', { x, y, z, rotationY: 0, scale: VILLAGE_TOWER_SCALE * 0.8 });
+      y += VILLAGE_TOWER_SCALE * 0.8;
+      add('towerEdge', { x, y, z, rotationY: Math.PI / 8, scale: VILLAGE_TOWER_SCALE * 0.8 });
+      y += 0.32;
+      add('towerTop', { x, y, z, rotationY: Math.PI / 8, scale: VILLAGE_TOWER_SCALE * 0.8 });
+    }
+  }
+
+  buildVillageHouses(add) {
+    const houses = [
+      { x: -7.8, z: -9.6, width: 4, depth: 3, storeys: 2, yaw: 0.05, painted: false, doorAt: 2 },
+      { x: 8.1, z: -9.2, width: 3, depth: 3, storeys: 2, yaw: -0.07, painted: true, doorAt: 0 },
+      { x: -8.9, z: -4.1, width: 3, depth: 4, storeys: 2, yaw: -0.04, painted: true, doorAt: 1, leanTo: true },
+      { x: 9.0, z: -3.9, width: 4, depth: 3, storeys: 2, yaw: 0.06, painted: false, doorAt: 3 },
+      { x: -7.5, z: 2.1, width: 3, depth: 3, storeys: 1, yaw: 0.1, painted: false, doorAt: 1 },
+      { x: 7.7, z: 3.3, width: 3, depth: 4, storeys: 2, yaw: -0.09, painted: true, doorAt: 2, leanTo: true },
+    ];
+    for (const house of houses) this.addVillageHouse(add, house);
+  }
+
+  addVillageHouse(add, { x, z, width, depth, storeys, yaw = 0, painted = false, doorAt = 0, leanTo = false }) {
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const place = (name, lx, lz, ly, rotationY = 0, scale = 1) => {
+      add(name, {
+        x: x + lx * cos + lz * sin,
+        y: ly,
+        z: z - lx * sin + lz * cos,
+        rotationY: yaw + rotationY,
+        scale,
+      });
+    };
+
+    for (let i = 0; i < width; i += 1) {
+      for (let j = 0; j < depth; j += 1) {
+        place(j === depth - 1 ? 'woodFloor' : 'stoneFloor', -width / 2 + 0.5 + i, -depth / 2 + 0.5 + j, 0.02);
+      }
+    }
+
+    const wall = painted ? 'paneWallPainted' : 'paneWall';
+    const door = painted ? 'paneWallPaintedDoor' : 'paneWallDoor';
+    const windowPane = painted ? 'paneWindowPainted' : 'paneWindow';
+
+    for (let storey = 0; storey < storeys; storey += 1) {
+      for (let i = 0; i < width; i += 1) {
+        const lx = -width / 2 + 0.5 + i;
+        const isDoor = storey === 0 && i === doorAt;
+        const front = isDoor ? door : storey > 0 && i % 3 === 1 ? windowPane : wall;
+        place(front, lx, depth / 2, storey);
+        place(storey > 0 && i % 2 === 0 ? windowPane : wall, lx, -depth / 2, storey, Math.PI);
+      }
+      for (let j = 0; j < depth; j += 1) {
+        const lz = -depth / 2 + 0.5 + j;
+        place(j === 0 && storey > 0 ? windowPane : wall, width / 2, lz, storey, Math.PI / 2);
+        place(wall, -width / 2, lz, storey, -Math.PI / 2);
+      }
+    }
+
+    // Exposed corner posts give each house its timber frame.
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        for (let storey = 0; storey < storeys; storey += 1) {
+          place('columnWood', (sx * width) / 2, (sz * depth) / 2, storey);
+        }
+      }
+    }
+
+    // One gabled roof module per depth segment, stretched across the width.
+    for (let j = 0; j < depth; j += 1) {
+      place('roof', 0, -depth / 2 + 0.5 + j, storeys, 0, [width + 0.9, 1.05, 1]);
+    }
+
+    // Some houses lean a shed roof against one wall, over a woodshed and its
+    // posts. The high edge tucks under the main eave.
+    if (leanTo) {
+      place('roofSide', width / 2 + 0.55, 0, storeys - 0.65, Math.PI, [1, 0.9, depth]);
+      for (const lz of [-depth / 2 + 0.4, depth / 2 - 0.4]) {
+        place('columnWood', width / 2 + 1.0, lz, 0, 0, [1, Math.max(0.5, storeys - 0.55), 1]);
+      }
+    }
+
+    place('woodFloor', -width / 2 + 0.5 + doorAt, depth / 2 + 0.7, 0.01, 0, [1.5, 1, 1.1]);
+    place('barrel', width / 2 + 0.7, depth / 2 + 0.1, 0, 0, 0.8);
+    place('crate', -width / 2 - 0.5, depth / 2 + 0.5, 0, 0, 0.9);
+  }
+
+  buildVillageProps(add) {
+    // Trees crowd the wall outside, and soften the gaps between houses.
+    for (const [x, z, scale, yaw] of [
+      [-20.5, -15.5, 1.9, 0.4],
+      [-13.5, -16.6, 1.5, 1.2],
+      [-4.4, -16.2, 1.7, 2.1],
+      [5.4, -16.4, 1.4, 0.8],
+      [13.8, -16.2, 1.8, 2.6],
+      [20.6, -14.8, 1.6, 1.7],
+      [-12.6, -7.4, 1.2, 0.3],
+      [12.8, -6.8, 1.35, 1.9],
+      [-11.8, 0.4, 1.1, 2.2],
+      [12.4, 1.1, 1.15, 0.9],
+      [-17.6, 7.2, 1.5, 1.4],
+      [16.8, 7.8, 1.45, 2.4],
+      [-24, -24, 3.0, 0.6],
+      [-11, -26, 2.7, 1.8],
+      [0, -28, 3.3, 2.4],
+      [12, -25, 2.8, 0.9],
+      [23, -23, 2.9, 1.5],
+    ]) {
+      add('tree', { x, y: 0, z, rotationY: yaw, scale });
+    }
+    for (const [x, z, scale] of [
+      [-12.4, -11.8, 0.9],
+      [-4.6, -8.2, 0.8],
+      [12.3, -11.4, 0.85],
+      [4.4, -5.2, 0.7],
+      [-12.2, 4.4, 0.75],
+      [12.6, 5.2, 0.9],
+      [-3.4, 7.6, 0.7],
+      [4.8, 8.4, 0.75],
+    ]) {
+      add('shrub', { x, y: 0, z, rotationY: x, scale });
+    }
+
+    // A market stall beside the gate: four posts and a stretched roof module.
+    add('columnWood', { x: 3.0, y: 0, z: -7.8, rotationY: 0, scale: 1.15 });
+    add('columnWood', { x: 5.0, y: 0, z: -7.8, rotationY: 0, scale: 1.15 });
+    add('columnWood', { x: 3.0, y: 0, z: -5.9, rotationY: 0, scale: 1.15 });
+    add('columnWood', { x: 5.0, y: 0, z: -5.9, rotationY: 0, scale: 1.15 });
+    add('roofHighSide', { x: 4.0, y: 1.18, z: -6.85, rotationY: 0, scale: [2.9, 0.75, 2.5] });
+    add('barrel', { x: 3.35, y: 0, z: -6.4, rotationY: 0.3, scale: 0.85 });
+    add('barrel', { x: 4.75, y: 0, z: -6.3, rotationY: -0.2, scale: 0.7 });
+    add('crate', { x: 4.1, y: 0, z: -7.2, rotationY: 0.5, scale: 1.1 });
+
+    // Street clutter: enough to feel lived in, not enough to block the road.
+    add('barrel', { x: -3.4, y: 0, z: 2.6, rotationY: 0.4, scale: 0.9 });
+    add('barrel', { x: -3.75, y: 0, z: 3.5, rotationY: -0.3, scale: 0.7 });
+    add('crate', { x: 3.3, y: 0, z: 4.6, rotationY: -0.4, scale: 0.95 });
+    add('fenceWood', { x: -5.2, y: 0, z: 5.8, rotationY: 0.1, scale: 1.2 });
+
+    // Fenced garden plots at the village edge.
+    for (const [x, z, yaw] of [
+      [-12.4, 4.6, 0],
+      [12.2, 4.4, Math.PI],
+    ]) {
+      for (let i = 0; i < 4; i += 1) {
+        const offset = -1.8 + i * 1.2;
+        add('fence', {
+          x: x + offset * Math.cos(yaw),
+          y: 0.02,
+          z: z + offset * Math.sin(yaw),
+          rotationY: yaw,
+          scale: 1.2,
+        });
+      }
+    }
+
+    // The pond pier: dock modules stepping out from the near bank.
+    if (this.villageWater) {
+      add('dockSide', { x: -14.2, y: 0, z: 2.9, rotationY: 0, scale: 1.1 });
+      add('dockSide', { x: -14.2, y: 0, z: 1.8, rotationY: 0, scale: 1.1 });
+      add('dockCorner', { x: -14.2, y: 0, z: 0.7, rotationY: 0, scale: 1.1 });
+      add('overhangFence', { x: -13.6, y: 0.55, z: 2.3, rotationY: Math.PI / 2, scale: 1.6 });
+    }
+
+    // Ladders and spare timber against the houses.
+    add('ladder', { x: -10.9, y: 0, z: -9.4, rotationY: Math.PI / 2, scale: 1.3 });
+    add('fenceWood', { x: 11.0, y: 0, z: -8.9, rotationY: 0.2, scale: 1.3 });
+  }
+
+  buildVillageAnchors(root) {
+    const y = VILLAGE_WALL_COURSES * VILLAGE_WALL_SCALE + 1.1;
+    const points = [
+      new THREE.Vector3(-9.8, y, VILLAGE_WALL_Z + 0.3),
+      new THREE.Vector3(0, VILLAGE_GATE_SCALE + 1.0, VILLAGE_WALL_Z + 0.3),
+      new THREE.Vector3(9.8, y, VILLAGE_WALL_Z + 0.3),
+    ];
+    this.villageAnchors = points;
+
+    for (const point of points) {
+      const glow = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.glowTexture,
+          color: 0xffcf7d,
+          transparent: true,
+          opacity: 0.75,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      glow.position.copy(point);
+      glow.scale.set(1.1, 1.1, 1);
+      root.add(glow);
+    }
+  }
+
+  updateVillage(dt) {
+    this.villageTime += dt;
+    for (const lantern of this.villageLanterns) {
+      const flicker =
+        0.84 +
+        Math.sin(this.villageTime * 7.3 + lantern.phase) * 0.1 +
+        Math.sin(this.villageTime * 19.1 + lantern.phase * 2.7) * 0.05;
+      lantern.light.intensity = lantern.base * flicker;
+      lantern.glow.material.opacity = 0.34 + flicker * 0.3;
+      const scale = 1.5 + flicker * 0.4;
+      lantern.glow.scale.set(scale, scale, 1);
+    }
+    if (this.villageWater?.map) {
+      this.villageWater.map.offset.x = this.villageTime * 0.008;
+      this.villageWater.map.offset.y = this.villageTime * 0.005;
+    }
+  }
+
+  /** Screen-space positions of the three wall anchors, in CSS pixels. */
+  menuAnchors() {
+    if (!this.villageCamera) return [];
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    return this.villageAnchors.map((anchor) => {
+      const projection = anchor.clone().project(this.villageCamera);
+      return {
+        x: (projection.x * 0.5 + 0.5) * width,
+        y: (-projection.y * 0.5 + 0.5) * height,
+        visible: projection.z < 1,
+      };
+    });
   }
 
   buildBrazier(x, z) {
@@ -1976,6 +2564,7 @@ export class BattleView {
 
   update(dt, snapshot, { hover = null } = {}) {
     this.time += dt;
+    this.screen = snapshot?.screen ?? 'battle';
     for (let index = this.timers.length - 1; index >= 0; index -= 1) {
       const timer = this.timers[index];
       if (this.time < timer.at) continue;
@@ -1983,6 +2572,12 @@ export class BattleView {
       timer.action();
     }
     this.updateAmbient(dt);
+    if (this.screen === 'menu') {
+      this.updateVillage(dt);
+      this.marker.visible = false;
+      for (const visual of this.unitVisuals.values()) visual.group.visible = false;
+      return;
+    }
     if (!snapshot?.battle) {
       this.marker.visible = false;
       for (const visual of this.unitVisuals.values()) visual.group.visible = false;
@@ -2220,6 +2815,10 @@ export class BattleView {
   }
 
   render() {
+    if (this.screen === 'menu' && this.villageScene) {
+      this.renderer.render(this.villageScene, this.villageCamera);
+      return;
+    }
     this.renderer.render(this.scene, this.camera);
   }
 }

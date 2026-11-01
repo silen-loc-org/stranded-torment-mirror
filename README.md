@@ -139,7 +139,7 @@ src/hex.js          hex-grid math (odd-row offset, distance, lines)
 src/catalog.js      heroines, enemies, cards, encounters
 src/battle.js       headless turn-based rules engine and enemy AI
 src/session.js      menu → battle → result flow
-src/view.js         Three.js battlefield, units, highlights, effects
+src/view.js         Three.js battlefield and village menu, units, highlights, effects
 src/main.js         DOM UI, input, and the animation loop
 src/assets.js       asset paths shared by the view and the bundler
 scripts/serve.js    Bun static file server

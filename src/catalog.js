@@ -284,7 +284,9 @@ export const ENCOUNTERS = [
   {
     index: 0,
     name: 'They Would Silence You',
-    subtitle: 'A pair of Torment scouts block the road. Teach them what a voice is worth.',
+    approach: 'The probe',
+    subtitle:
+      'Torment scouts feel along the wall foot, testing for a way in. Drive them off before they find the gate.',
     enemies: [
       ['silencer', { column: 9, row: 3 }],
       ['spitebound', { column: 10, row: 5 }],
@@ -293,7 +295,9 @@ export const ENCOUNTERS = [
   {
     index: 1,
     name: 'Their Hatred Takes Form',
-    subtitle: 'The mist thickens. A Sorrowbrute wades out of it, and arrows follow.',
+    approach: 'The massing',
+    subtitle:
+      'The mist gathers beyond the wall. A Sorrowbrute wades out of it, and arrows follow. The village must hold.',
     enemies: [
       ['silencer', { column: 8, row: 3 }],
       ['silencer', { column: 10, row: 6 }],
@@ -305,7 +309,9 @@ export const ENCOUNTERS = [
   {
     index: 2,
     name: 'We Will Not Submit',
-    subtitle: 'The Torment sends its bulwarks. Hold the line, or be remade by it.',
+    approach: 'The siege',
+    subtitle:
+      'The Torment brings its bulwarks against the gate. Hold the wall, or watch the village be remade by it.',
     enemies: [
       ['brute', { column: 9, row: 2 }],
       ['brute', { column: 9, row: 6 }],
