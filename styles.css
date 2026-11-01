@@ -443,6 +443,11 @@ button {
 }
 
 .card {
+  /* Overridden inline per card with the active heroine's palette. */
+  --hero-h: 39;
+  --hero-s: 68%;
+  --hero-l: 62%;
+  --hero-icon: -1deg;
   position: relative;
   flex: 0 0 152px;
   width: 152px;
@@ -451,13 +456,15 @@ button {
   flex-direction: column;
   gap: 4px;
   padding: 10px 10px 9px;
-  border: 1px solid rgba(224, 189, 118, 0.3);
+  border: 1px solid hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.36);
   border-radius: 12px;
   background:
-    radial-gradient(circle at 50% -8%, rgba(224, 189, 118, 0.16), transparent 52%),
-    radial-gradient(circle at 50% 8%, rgba(183, 155, 255, 0.2), transparent 64%),
-    linear-gradient(168deg, #281b39 0%, #160f21 62%, #100b19 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 232, 185, 0.1), 0 10px 22px rgba(0, 0, 0, 0.45);
+    radial-gradient(circle at 50% -8%, hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.2), transparent 52%),
+    radial-gradient(circle at 50% 8%, hsl(var(--hero-h) 70% 70% / 0.13), transparent 64%),
+    linear-gradient(168deg, hsl(var(--hero-h) 26% 16%) 0%, #160f21 62%, #100b19 100%);
+  box-shadow:
+    inset 0 1px 0 hsl(var(--hero-h) 80% 88% / 0.13),
+    0 10px 22px rgba(0, 0, 0, 0.45);
   text-align: left;
   cursor: pointer;
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
@@ -467,27 +474,27 @@ button {
   content: "";
   position: absolute;
   inset: 4px;
-  border: 1px solid rgba(224, 189, 118, 0.11);
+  border: 1px solid hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.15);
   border-radius: 9px;
   pointer-events: none;
 }
 
 .card:hover:not(:disabled) {
   transform: translateY(-7px);
-  border-color: rgba(224, 189, 118, 0.78);
+  border-color: hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.82);
   box-shadow:
-    inset 0 1px 0 rgba(255, 232, 185, 0.14),
+    inset 0 1px 0 hsl(var(--hero-h) 80% 88% / 0.18),
     0 18px 32px rgba(0, 0, 0, 0.55),
-    0 0 24px rgba(183, 155, 255, 0.2);
+    0 0 24px hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.32);
 }
 
 .card.selected {
-  border-color: var(--gold);
+  border-color: hsl(var(--hero-h) var(--hero-s) var(--hero-l));
   transform: translateY(-9px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 232, 185, 0.18),
-    0 0 0 1px var(--gold),
-    0 0 30px rgba(224, 189, 118, 0.4);
+    inset 0 1px 0 hsl(var(--hero-h) 80% 90% / 0.22),
+    0 0 0 1px hsl(var(--hero-h) var(--hero-s) var(--hero-l)),
+    0 0 30px hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.5);
 }
 
 .card:disabled {
@@ -501,14 +508,17 @@ button {
   display: grid;
   place-items: center;
   border-radius: 8px;
-  background: radial-gradient(circle at 50% 45%, rgba(183, 155, 255, 0.18), transparent 70%);
-  box-shadow: inset 0 -1px 0 rgba(224, 189, 118, 0.12);
+  background: radial-gradient(circle at 50% 45%, hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.2), transparent 70%);
+  box-shadow: inset 0 -1px 0 hsl(var(--hero-h) 70% 75% / 0.16);
 }
 
 .card-art img {
   width: 42px;
   height: 42px;
-  filter: invert(0.86) sepia(0.45) saturate(1.4) hue-rotate(340deg) drop-shadow(0 0 6px rgba(224, 189, 118, 0.3));
+  filter:
+    invert(0.86) sepia(0.45) saturate(1.45)
+    hue-rotate(var(--hero-icon))
+    drop-shadow(0 0 6px hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.4));
 }
 
 .card-cost {
@@ -523,9 +533,9 @@ button {
   font-family: var(--serif);
   font-size: 13px;
   font-weight: 700;
-  color: #241708;
-  background: radial-gradient(circle at 35% 30%, #ffe9b3, #d9a94c);
-  box-shadow: 0 0 10px rgba(217, 169, 76, 0.45);
+  color: hsl(var(--hero-h) 60% 12%);
+  background: radial-gradient(circle at 35% 30%, hsl(var(--hero-h) 90% 88%), hsl(var(--hero-h) 70% 60%));
+  box-shadow: 0 0 10px hsl(var(--hero-h) var(--hero-s) var(--hero-l) / 0.45);
 }
 
 .card-name {
@@ -533,14 +543,14 @@ button {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: #f3e7d2;
+  color: hsl(var(--hero-h) 60% 92%);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
 }
 
 .card-text {
   font-size: 10.5px;
   line-height: 1.35;
-  color: var(--muted);
+  color: hsl(var(--hero-h) 14% 76%);
 }
 
 .controls {
