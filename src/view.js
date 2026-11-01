@@ -606,17 +606,23 @@ const GATE_SCALE = 1.5; // gatehouse block; a multiple of the segment so it tile
 const GATE_TOWER_OFFSET = 2; // from the gate centre to the towers that flank it
 const BUTTRESS_SCALE = 1.4; // wall-detail pilaster; stops short of the wall head
 
-// The village is a separate scene behind the menu, so the battle scene stays
-// exactly as it is. Its defended wall is the village border; the three
-// encounters are anchored to points along it.
+// The village is a separate scene behind the menus, so the battle scene stays
+// exactly as it is. Its defended wall is the village border. The level, the
+// market and the hall are anchored to points along it and in the streets.
 const VILLAGE_WALL_Z = -13;
 const VILLAGE_WALL_SCALE = 1.3; // one kit module per 1.3 units
 const VILLAGE_WALL_COURSES = 2; // stone courses under the battlement walk
-const VILLAGE_WALL_ACROSS = 26; // modules along the curtain wall
+// The curtain runs well past the frame on both sides, so no end of it is seen.
+const VILLAGE_WALL_ACROSS = 92; // modules along the curtain wall, about 120 units
 const VILLAGE_GATE_SCALE = VILLAGE_WALL_SCALE * 2; // gatehouse, two modules wide
 const VILLAGE_TOWER_SCALE = 1.5;
 const VILLAGE_TOWER_COURSES = 2;
 const VILLAGE_TINT = 0xd9b696; // dusk warmth multiplied into the unlit kit textures
+// Houses are built from half-unit modules: the same footprint as before, but
+// with twice the courses, windows and roof boards per unit, like the castle ring.
+const HOUSE_CELL = 0.5;
+// Screens that are shown over the village scene rather than the battlefield.
+const VILLAGE_SCREENS = new Set(['title', 'village']);
 
 export class BattleView {
   constructor(canvas) {
@@ -645,7 +651,7 @@ export class BattleView {
     this.time = 0;
     this.cardAt = -Infinity;
     this.serial = -1;
-    this.screen = 'menu';
+    this.screen = 'title';
     this.models = {};
     this.heroModels = {};
     this.heroAnimations = {};
@@ -677,7 +683,7 @@ export class BattleView {
     this.marker = null;
     this.villageScene = null;
     this.villageCamera = null;
-    this.villageAnchors = [];
+    this.villageAnchors = {};
     this.villageLanterns = [];
     this.villageTime = 0;
     this.villageGroundTexture = null;
@@ -1713,11 +1719,13 @@ export class BattleView {
       }
     }
 
-    // Merlons cap the wall head along its outer lip. The gaps are weather.
+    // Merlons cap the wall head along its outer lip. The gaps are weather, and
+    // they are spread along the whole curtain rather than repeated in one place.
     const parapet = segment * 2;
     const parapetInset = 0.6 * parapet - segment / 2;
+    const weathered = new Set([5, 9, 14, 19, 31, 38, 43]);
     for (let i = 0; i < VILLAGE_WALL_ACROSS / 2; i += 1) {
-      if (i === 5 || i === 9) continue;
+      if (weathered.has(i)) continue;
       const x = -half + parapet / 2 + i * parapet;
       add('battlement', {
         x,
@@ -1730,7 +1738,8 @@ export class BattleView {
 
     add('gate', { x: 0, y: 0, z: VILLAGE_WALL_Z, rotationY: 0, scale: VILLAGE_GATE_SCALE });
 
-    // Corner towers, and a tower either side of the gate.
+    // Corner towers at the far ends of the curtain, and a tower either side of
+    // the gate. The end towers stand well outside the frame.
     for (const [x, scale] of [
       [-half, VILLAGE_TOWER_SCALE],
       [half, VILLAGE_TOWER_SCALE],
@@ -1754,72 +1763,30 @@ export class BattleView {
       y += 0.4 * scale;
       add('towerTop', { x, y, z: VILLAGE_WALL_Z, rotationY: Math.PI / 8, scale });
     }
-
-    // Short return walls close the village at both sides, so the border reads
-    // as a defended enclosure rather than a backdrop.
-    const returnLength = 4;
-    for (let j = 0; j < returnLength; j += 1) {
-      const z = VILLAGE_WALL_Z + segment / 2 + j * segment;
-      for (let course = 0; course < VILLAGE_WALL_COURSES; course += 1) {
-        add('wall', {
-          x: -half,
-          y: course * segment,
-          z,
-          rotationY: Math.PI / 2,
-          scale: segment,
-        });
-        add('wall', {
-          x: half,
-          y: course * segment,
-          z,
-          rotationY: -Math.PI / 2,
-          scale: segment,
-        });
-      }
-      add('battlement', {
-        x: -half + parapetInset,
-        y: wallTop,
-        z,
-        rotationY: Math.PI / 2,
-        scale: parapet,
-      });
-      add('battlement', {
-        x: half - parapetInset,
-        y: wallTop,
-        z,
-        rotationY: -Math.PI / 2,
-        scale: parapet,
-      });
-    }
-
-    for (const [x, z] of [
-      [-half, VILLAGE_WALL_Z + returnLength * segment],
-      [half, VILLAGE_WALL_Z + returnLength * segment],
-    ]) {
-      let y = 0;
-      add('towerBase', { x, y, z, rotationY: 0, scale: VILLAGE_TOWER_SCALE * 0.8 });
-      y += VILLAGE_TOWER_SCALE * 0.8;
-      add('tower', { x, y, z, rotationY: 0, scale: VILLAGE_TOWER_SCALE * 0.8 });
-      y += VILLAGE_TOWER_SCALE * 0.8;
-      add('towerEdge', { x, y, z, rotationY: Math.PI / 8, scale: VILLAGE_TOWER_SCALE * 0.8 });
-      y += 0.32;
-      add('towerTop', { x, y, z, rotationY: Math.PI / 8, scale: VILLAGE_TOWER_SCALE * 0.8 });
-    }
   }
 
   buildVillageHouses(add) {
+    // Spaced along the two streets either side of the road, with a clear gap
+    // between neighbours and the road, the pond and the gate.
     const houses = [
-      { x: -7.8, z: -9.6, width: 4, depth: 3, storeys: 2, yaw: 0.05, painted: false, doorAt: 2 },
-      { x: 8.1, z: -9.2, width: 3, depth: 3, storeys: 2, yaw: -0.07, painted: true, doorAt: 0 },
-      { x: -8.9, z: -4.1, width: 3, depth: 4, storeys: 2, yaw: -0.04, painted: true, doorAt: 1, leanTo: true },
-      { x: 9.0, z: -3.9, width: 4, depth: 3, storeys: 2, yaw: 0.06, painted: false, doorAt: 3 },
-      { x: -7.5, z: 2.1, width: 3, depth: 3, storeys: 1, yaw: 0.1, painted: false, doorAt: 1 },
-      { x: 7.7, z: 3.3, width: 3, depth: 4, storeys: 2, yaw: -0.09, painted: true, doorAt: 2, leanTo: true },
+      { x: -8.6, z: -9.2, width: 4, depth: 3, storeys: 2, yaw: 0.05, painted: false, doorAt: 2 },
+      { x: 8.4, z: -9.0, width: 3, depth: 3, storeys: 2, yaw: -0.07, painted: true, doorAt: 0 },
+      { x: -10.2, z: -2.0, width: 3, depth: 4, storeys: 2, yaw: -0.04, painted: true, doorAt: 1, leanTo: true },
+      { x: 9.4, z: -3.0, width: 4, depth: 3, storeys: 2, yaw: 0.06, painted: false, doorAt: 3 },
+      { x: -6.9, z: 4.4, width: 3, depth: 3, storeys: 1, yaw: 0.1, painted: false, doorAt: 1 },
+      { x: 8.2, z: 3.6, width: 3, depth: 4, storeys: 2, yaw: -0.09, painted: true, doorAt: 2, leanTo: true },
     ];
     for (const house of houses) this.addVillageHouse(add, house);
   }
 
+  /**
+   * One house, built from half-unit modules. Each storey is two rows of
+   * panes, so windows, doors and roof boards read as separate pieces the way
+   * the castle ring's courses do. The footprint is the same as a whole-module
+   * house; only the resolution changes.
+   */
   addVillageHouse(add, { x, z, width, depth, storeys, yaw = 0, painted = false, doorAt = 0, leanTo = false, roofPitch = 1.05 }) {
+    const cell = HOUSE_CELL;
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
     const place = (name, lx, lz, ly, rotationY = 0, scale = 1) => {
@@ -1832,9 +1799,19 @@ export class BattleView {
       });
     };
 
-    for (let i = 0; i < width; i += 1) {
-      for (let j = 0; j < depth; j += 1) {
-        place(j === depth - 1 ? 'woodFloor' : 'stoneFloor', -width / 2 + 0.5 + i, -depth / 2 + 0.5 + j, 0.02);
+    const columns = Math.round(width / cell);
+    const rows = Math.round(depth / cell);
+    const courses = Math.round(1 / cell); // pane rows per storey
+    // Each whole-module position in the old layout maps to two columns.
+    const doorColumn = Math.min(columns - 2, doorAt * 2 + 1);
+    const windowFront = (column) => column % 4 === 2;
+    const windowBack = (column) => column % 4 === 0;
+
+    for (let column = 0; column < columns; column += 1) {
+      const lx = -width / 2 + cell / 2 + column * cell;
+      for (let row = 0; row < rows; row += 1) {
+        const lz = -depth / 2 + cell / 2 + row * cell;
+        place(row === rows - 1 ? 'woodFloor' : 'stoneFloor', lx, lz, 0.02, 0, cell);
       }
     }
 
@@ -1843,17 +1820,27 @@ export class BattleView {
     const windowPane = painted ? 'paneWindowPainted' : 'paneWindow';
 
     for (let storey = 0; storey < storeys; storey += 1) {
-      for (let i = 0; i < width; i += 1) {
-        const lx = -width / 2 + 0.5 + i;
-        const isDoor = storey === 0 && i === doorAt;
-        const front = isDoor ? door : storey > 0 && i % 3 === 1 ? windowPane : wall;
-        place(front, lx, depth / 2, storey);
-        place(storey > 0 && i % 2 === 0 ? windowPane : wall, lx, -depth / 2, storey, Math.PI);
-      }
-      for (let j = 0; j < depth; j += 1) {
-        const lz = -depth / 2 + 0.5 + j;
-        place(j === 0 && storey > 0 ? windowPane : wall, width / 2, lz, storey, Math.PI / 2);
-        place(wall, -width / 2, lz, storey, -Math.PI / 2);
+      for (let course = 0; course < courses; course += 1) {
+        const ly = storey + course * cell;
+        for (let column = 0; column < columns; column += 1) {
+          const lx = -width / 2 + cell / 2 + column * cell;
+          const ground = storey === 0;
+          // The door is one pane wide and runs the height of the ground storey.
+          if (ground && column === doorColumn) {
+            if (course === 0) place(door, lx, depth / 2, 0, 0, [cell, 1, cell]);
+            continue;
+          }
+          const front = !ground && windowFront(column) ? windowPane : wall;
+          place(front, lx, depth / 2, ly, 0, cell);
+          const back = !ground && windowBack(column) ? windowPane : wall;
+          place(back, lx, -depth / 2, ly, Math.PI, cell);
+        }
+        for (let row = 0; row < rows; row += 1) {
+          const lz = -depth / 2 + cell / 2 + row * cell;
+          const side = storey > 0 && row === 0 ? windowPane : wall;
+          place(side, width / 2, lz, ly, Math.PI / 2, cell);
+          place(wall, -width / 2, lz, ly, -Math.PI / 2, cell);
+        }
       }
     }
 
@@ -1866,21 +1853,31 @@ export class BattleView {
       }
     }
 
-    // One gabled roof module per depth segment, stretched across the width.
-    for (let j = 0; j < depth; j += 1) {
-      place('roof', 0, -depth / 2 + 0.5 + j, storeys, 0, [width + 0.9, roofPitch, 1]);
+    // One gabled roof module per depth cell, stretched across the width.
+    for (let row = 0; row < rows; row += 1) {
+      const lz = -depth / 2 + cell / 2 + row * cell;
+      place('roof', 0, lz, storeys, 0, [width + 0.9, roofPitch, cell]);
     }
 
     // Some houses lean a shed roof against one wall, over a woodshed and its
     // posts. The high edge tucks under the main eave.
     if (leanTo) {
-      place('roofSide', width / 2 + 0.55, 0, storeys - 0.65, Math.PI, [1, 0.9, depth]);
+      for (let row = 0; row < rows; row += 1) {
+        const lz = -depth / 2 + cell / 2 + row * cell;
+        place('roofSide', width / 2 + 0.55, lz, storeys - 0.65, Math.PI, [1, 0.9, cell]);
+      }
       for (const lz of [-depth / 2 + 0.4, depth / 2 - 0.4]) {
         place('columnWood', width / 2 + 1.0, lz, 0, 0, [1, Math.max(0.5, storeys - 0.55), 1]);
       }
     }
 
-    place('woodFloor', -width / 2 + 0.5 + doorAt, depth / 2 + 0.7, 0.01, 0, [1.5, 1, 1.1]);
+    // A porch of small boards in front of the door.
+    const porchX = -width / 2 + cell / 2 + doorColumn * cell;
+    for (let across = -1; across <= 1; across += 1) {
+      for (let out = 0; out < 2; out += 1) {
+        place('woodFloor', porchX + across * cell, depth / 2 + cell / 2 + out * cell, 0.01, 0, cell);
+      }
+    }
     place('barrel', width / 2 + 0.7, depth / 2 + 0.1, 0, 0, 0.8);
     place('crate', -width / 2 - 0.5, depth / 2 + 0.5, 0, 0, 0.9);
   }
@@ -1896,7 +1893,7 @@ export class BattleView {
       [20.6, -14.8, 1.6, 1.7],
       [-12.6, -7.4, 1.2, 0.3],
       [12.8, -6.8, 1.35, 1.9],
-      [-11.8, 0.4, 1.1, 2.2],
+      [-13.4, -1.8, 1.1, 2.2],
       [12.4, 1.1, 1.15, 0.9],
       [-17.6, 7.2, 1.5, 1.4],
       [16.8, 7.8, 1.45, 2.4],
@@ -1935,12 +1932,12 @@ export class BattleView {
     add('barrel', { x: -3.4, y: 0, z: 2.6, rotationY: 0.4, scale: 0.9 });
     add('barrel', { x: -3.75, y: 0, z: 3.5, rotationY: -0.3, scale: 0.7 });
     add('crate', { x: 3.3, y: 0, z: 4.6, rotationY: -0.4, scale: 0.95 });
-    add('fenceWood', { x: -5.2, y: 0, z: 5.8, rotationY: 0.1, scale: 1.2 });
+    add('fenceWood', { x: -3.2, y: 0, z: 8.0, rotationY: 0.1, scale: 1.2 });
 
     // Fenced garden plots at the village edge.
     for (const [x, z, yaw] of [
       [-12.4, 4.6, 0],
-      [12.2, 4.4, Math.PI],
+      [13.6, 4.4, Math.PI],
     ]) {
       for (let i = 0; i < 4; i += 1) {
         const offset = -1.8 + i * 1.2;
@@ -1963,20 +1960,20 @@ export class BattleView {
     }
 
     // Ladders and spare timber against the houses.
-    add('ladder', { x: -10.9, y: 0, z: -9.4, rotationY: Math.PI / 2, scale: 1.3 });
+    add('ladder', { x: -11.7, y: 0, z: -7.4, rotationY: Math.PI / 2, scale: 1.3 });
     add('fenceWood', { x: 11.0, y: 0, z: -8.9, rotationY: 0.2, scale: 1.3 });
   }
 
   buildVillageAnchors(root) {
-    const y = VILLAGE_WALL_COURSES * VILLAGE_WALL_SCALE + 1.1;
-    const points = [
-      new THREE.Vector3(-9.8, y, VILLAGE_WALL_Z + 0.3),
-      new THREE.Vector3(0, VILLAGE_GATE_SCALE + 1.0, VILLAGE_WALL_Z + 0.3),
-      new THREE.Vector3(9.8, y, VILLAGE_WALL_Z + 0.3),
-    ];
-    this.villageAnchors = points;
+    // Each anchor is the point a village marker is pinned to on screen: the
+    // gate for the level, the market stall and the hall.
+    this.villageAnchors = {
+      gate: new THREE.Vector3(0, VILLAGE_GATE_SCALE + 1.0, VILLAGE_WALL_Z + 0.3),
+      market: new THREE.Vector3(4.0, 2.6, -6.6),
+      hall: new THREE.Vector3(8.4, 3.9, -9.0),
+    };
 
-    for (const point of points) {
+    for (const point of Object.values(this.villageAnchors)) {
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.glowTexture,
@@ -2011,19 +2008,24 @@ export class BattleView {
     }
   }
 
-  /** Screen-space positions of the three wall anchors, in CSS pixels. */
+  /** Screen-space positions of the village anchors, keyed by name, in CSS pixels. */
   menuAnchors() {
-    if (!this.villageCamera) return [];
+    if (!this.villageCamera) return {};
     const width = window.innerWidth;
     const height = window.innerHeight;
-    return this.villageAnchors.map((anchor) => {
-      const projection = anchor.clone().project(this.villageCamera);
-      return {
-        x: (projection.x * 0.5 + 0.5) * width,
-        y: (-projection.y * 0.5 + 0.5) * height,
-        visible: projection.z < 1,
-      };
-    });
+    return Object.fromEntries(
+      Object.entries(this.villageAnchors).map(([key, anchor]) => {
+        const projection = anchor.clone().project(this.villageCamera);
+        return [
+          key,
+          {
+            x: (projection.x * 0.5 + 0.5) * width,
+            y: (-projection.y * 0.5 + 0.5) * height,
+            visible: projection.z < 1,
+          },
+        ];
+      }),
+    );
   }
 
   buildBrazier(x, z) {
@@ -3305,7 +3307,7 @@ export class BattleView {
       timer.action();
     }
     this.updateAmbient(dt);
-    if (this.screen === 'menu') {
+    if (VILLAGE_SCREENS.has(this.screen)) {
       this.updateVillage(dt);
       this.marker.visible = false;
       for (const visual of this.unitVisuals.values()) visual.group.visible = false;
@@ -3553,7 +3555,7 @@ export class BattleView {
   }
 
   render() {
-    if (this.screen === 'menu' && this.villageScene) {
+    if (VILLAGE_SCREENS.has(this.screen) && this.villageScene) {
       this.renderer.render(this.villageScene, this.villageCamera);
       return;
     }

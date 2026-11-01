@@ -5,13 +5,14 @@
 // window.torment, writes a PNG, and reports console errors, page errors and
 // failed requests. This is the fast loop for checking a visual change:
 //
-//   bun scripts/shot.js                      # the main menu -> shots/menu.png
-//   bun scripts/shot.js battle:1             # first encounter -> shots/battle-1.png
+//   bun scripts/shot.js                      # the title screen -> shots/menu.png
+//   bun scripts/shot.js village              # the village       -> shots/village.png
+//   bun scripts/shot.js shop                 # the market panel  -> shots/shop.png
+//   bun scripts/shot.js battle               # the gate battle   -> shots/battle.png
 //   bun scripts/shot.js models               # every GLB -> shots/models.png
-//   bun scripts/shot.js battle:3 --headed --scale 2
-//   bun scripts/shot.js battle:1 --eval "document.querySelector('[data-card]').click()"
+//   bun scripts/shot.js battle --headed --scale 2
 //
-// Watch mode: `bun --watch scripts/shot.js battle:1`.
+// Watch mode: `bun --watch scripts/shot.js village`.
 
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -25,7 +26,6 @@ const outputPaths = [];
 
 const scenarioPaths = {
   menu: { path: '/', waitFor: 'game' },
-  result: { path: '/', waitFor: 'game' },
   models: { path: '/tools/model-gallery.html', waitFor: 'gallery' },
 };
 
@@ -146,27 +146,25 @@ process.exit(exitCode);
 async function runScenario(page) {
   if (scenario === 'menu' || scenario === 'models') return;
 
-  const battleMatch = scenario.match(/^battle:(\d+)$/);
-  const encounter = battleMatch ? Number(battleMatch[1]) : null;
-
-  if (encounter !== null) {
-    if (encounter < 1 || encounter > 3) {
-      throw new Error('battle:N expects N from 1 to 3.');
+  // The village panels, opened over a full campaign so the market and hall
+  // have something to show.
+  if (['village', 'shop', 'hall', 'save', 'load'].includes(scenario)) {
+    // The market shows what is still for sale, so only the shop leaves cards unbought.
+    await page.evaluate(`(${setUpCampaign.toString()})(${scenario !== 'shop'})`);
+    if (scenario !== 'village') {
+      await page.evaluate((kind) => window.torment.open(kind), scenario);
     }
-    await page.evaluate((index) => {
-      // Unlock earlier encounters so any battle can be captured directly.
-      window.torment.session.unlocked = 3;
-      window.torment.start(index - 1);
-    }, encounter);
+    return;
+  }
+
+  if (scenario === 'battle') {
+    await page.evaluate(`(${setUpCampaign.toString()})(true); window.torment.start(0);`);
     await waitForPlayerTurn(page);
     return;
   }
 
   if (scenario === 'result') {
-    await page.evaluate(() => {
-      window.torment.session.unlocked = 3;
-      window.torment.start(0);
-    });
+    await page.evaluate(`(${setUpCampaign.toString()})(true); window.torment.start(0);`);
     await waitForPlayerTurn(page);
     await page.evaluate(() => {
       const session = window.torment.session;
@@ -181,8 +179,30 @@ async function runScenario(page) {
   }
 
   throw new Error(
-    `Unknown scenario "${options.scenario}". Try menu, battle:1, battle:2, battle:3, result, or models.`,
+    `Unknown scenario "${options.scenario}". Try menu, village, shop, hall, save, battle, result, or models.`,
   );
+}
+
+/**
+ * A new game with the whole party recruited and every card bought. Gold and
+ * honor are set directly so the panels show a realistic campaign.
+ */
+function setUpCampaign(buyAll) {
+  const torment = window.torment;
+  torment.transition({ type: 'newGame', starter: 'aislinn' });
+  const profile = torment.session.profile;
+  profile.honor = 1000;
+  profile.gold = 1000;
+  torment.transition({ type: 'recruit', heroine: 'finella' });
+  torment.transition({ type: 'recruit', heroine: 'atlanta' });
+  if (buyAll) {
+    for (const card of torment.cards) {
+      if (!profile.cards[card.heroine].includes(card.id)) {
+        torment.transition({ type: 'buy', card: card.id });
+      }
+    }
+  }
+  profile.gold = 300;
 }
 
 async function waitForPlayerTurn(page) {
@@ -395,8 +415,12 @@ function printHelp() {
 Usage: bun scripts/shot.js [scenario] [options]
 
 Scenarios
-  menu          main menu (default)
-  battle:1-3    start that encounter and wait for the player's turn
+  menu          title screen (default)
+  village       the village over a full campaign
+  shop          the market panel open in the village
+  hall          the hall panel open in the village
+  save          the save panel open in the village
+  battle        start the gate battle and wait for the player's turn
   result        force a victory screen
   models        contact sheet of every GLB under assets/
 

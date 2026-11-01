@@ -83,9 +83,9 @@ No external character assets are required.
   back once per round for half its damage, if the attacker is within the
   defender's range.
 - **Fervor and cards.** Each heroine starts a battle with 2 fervor and gains 2 at
-  the start of each of her turns (maximum 6). She draws three cards at the start
-  and one more each turn; played cards go to a discard pile that reshuffles when
-  the deck runs out. Cards cost 1–3 fervor.
+  the start of each of her turns (maximum 6). She starts with up to three of her
+  owned cards in hand and draws one more each turn; played cards go to a discard
+  pile that reshuffles when the deck runs out. Cards cost 1–3 fervor.
 - **Winning.** Break every Torment unit to win. If every heroine falls the
   encounter is lost. A battle that lasts 20 rounds is a draw.
 - **Enemy tactics.** The Torment hunts as a pack: it focuses the heroine it can
@@ -99,23 +99,40 @@ pierce a line of enemies, or splash around a target.
 
 ## Heroines and cards
 
-Every heroine owns a fixed five-card deck; the draw order is seeded per battle.
+Each heroine has a five-card pool. A heroine starts with the three marked below
+and buys the other two in the village market.
 
-| Heroine | Role | Signature cards |
-| --- | --- | --- |
-| **Aislinn** | Ranged support, range 3 | Mist Lance, Veil of Bran, Dream Snare, Wind Tales, Lullaby |
-| **Finella** | Melee assassin, movement 4 | Crooked Blade, Step Between, Venom Kiss, Widow's Due, Blood for Blood |
-| **Atlanta** | Ranged hunter, range 4 | Piercing Shot, Hunter's Mark, Snare, Volley, Golden Stag |
+| Heroine | Role | Starting cards | Market cards |
+| --- | --- | --- | --- |
+| **Aislinn** | Ranged support, range 3 | Mist Lance, Veil of Bran, Dream Snare | Wind Tales, Lullaby |
+| **Finella** | Melee assassin, movement 4 | Crooked Blade, Venom Kiss, Blood for Blood | Step Between, Widow's Due |
+| **Atlanta** | Ranged hunter, range 4 | Hunter's Mark, Snare, Golden Stag | Piercing Shot, Volley |
 
-## Encounters
+The draw order is seeded per battle.
 
-1. **They Would Silence You** — two Torment scouts.
-2. **Their Hatred Takes Form** — two footmen, two archers, and a Sorrowbrute.
-3. **We Will Not Submit** — two Sorrowbrutes, a Silencer, and two Spitebound.
+## Campaign
 
-Encounters unlock in order for the session. Winning one unlocks the next; defeat
-or a draw unlocks nothing. There is no save file yet, so progression lasts until
-the page is reloaded.
+A new game asks you to choose one heroine to hold the gate. The other two wait in
+the village and can be recruited with honor.
+
+- **Honor** is earned for every Torment unit you break, even in defeat. Honor
+  recruits heroines at the hall: Aislinn 40, Finella 60, Atlanta 50.
+- **Gold** is earned for every Torment unit you break, plus 30 for a victory.
+  Gold buys cards at the market, at 30 gold per point of fervor (30, 60 or 90).
+  Cards can only be bought for heroines already in your party.
+- **The level** is the Torment massing at the gate. It is the only encounter.
+  You can fight it again as often as you like to earn more honor and gold.
+
+Heroines recruited later join the next battle with their starting cards.
+
+## Saving and loading
+
+The title screen starts a new game or loads one of three save slots. In the
+village, **Save** and **Load** work the same way. During a battle, **Save**
+stores the fight exactly as it stands, including the shuffled decks. **Main menu**
+during a battle abandons it, with no honor or gold. Saves live in the browser's
+`localStorage` under `torment.save.0` to `torment.save.2`; clearing site data
+removes them.
 
 ## Controls
 
@@ -126,9 +143,9 @@ the page is reloaded.
 | Click a card, then a highlighted hex | Play a targeted ability |
 | Click a self-only card | Play it immediately |
 | `1`–`6` | Pick a card from hand |
-| `Space` | End turn (or advance from the result screen) |
+| `Space` | End turn (or return to the village after a victory) |
 | `Esc` / right-click | Cancel aiming |
-| `R` on the result screen | Retry the encounter |
+| `R` on the result screen | Fight again |
 
 ## Layout
 
@@ -138,7 +155,9 @@ styles.css          overlay UI styling
 src/hex.js          hex-grid math (odd-row offset, distance, lines)
 src/catalog.js      heroines, enemies, cards, encounters
 src/battle.js       headless turn-based rules engine and enemy AI
-src/session.js      menu → battle → result flow
+src/session.js      title → village → battle → result flow, save and load
+src/profile.js      honor, gold, party, owned cards, and battle rewards
+src/saves.js        save slots in localStorage
 src/view.js         Three.js battlefield and village menu, units, highlights, effects
 src/main.js         DOM UI, input, and the animation loop
 src/assets.js       asset paths shared by the view and the bundler
@@ -181,13 +200,14 @@ PNG. It prints the scene state plus any console errors, page errors, or failed
 requests, so a visual check doubles as a smoke test.
 
 ```sh
-bun scripts/shot.js                 # menu        -> shots/menu.png
-bun scripts/shot.js battle:1        # encounter 1 -> shots/battle-1.png
-bun scripts/shot.js battle:3        # any encounter, even if still locked
+bun scripts/shot.js                 # title screen -> shots/menu.png
+bun scripts/shot.js village         # the village  -> shots/village.png
+bun scripts/shot.js shop            # the market panel
+bun scripts/shot.js battle          # the gate battle
 bun scripts/shot.js result          # victory screen
-bun scripts/shot.js battle:1 -e "document.querySelector('[data-card]').click()" --wait 400
+bun scripts/shot.js battle -e "document.querySelector('[data-card]').click()" --wait 400
 bun scripts/shot.js models --full   # every model -> shots/models.png
-bun --watch scripts/shot.js battle:1   # re-capture on every save
+bun --watch scripts/shot.js battle   # re-capture on every save
 ```
 
 Useful flags: `--headed` (real GPU window), `--scale 2` (HiDPI), `--frames 3

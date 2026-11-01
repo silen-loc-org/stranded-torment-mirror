@@ -2,7 +2,17 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 
 import { Battle, BattleError, FERVOR_MAX } from '../src/battle.js';
-import { battleSpec, cardById } from '../src/catalog.js';
+import {
+  ENCOUNTERS,
+  HEROINE_IDS,
+  RECRUIT_HONOR,
+  STARTING_CARDS,
+  battleSpec,
+  cardById,
+  cardPrice,
+  heroineDeck,
+} from '../src/catalog.js';
+import { GOLD_PER_KILL, GOLD_PER_VICTORY, HONOR_PER_KILL } from '../src/profile.js';
 import { distance as hexDistance, fromKey } from '../src/hex.js';
 import { Session } from '../src/session.js';
 
@@ -450,44 +460,180 @@ test('an enemy paths around a blocking unit instead of stalling', () => {
 
 // ------------------------------------------------------------------- session
 
-test('victory unlocks the next encounter and continue starts it', () => {
-  const session = new Session(42);
-  session.start(0);
-  assert.equal(session.screen, 'battle');
-  session.battle.finish('victory');
+/** Kill every Torment unit, then settle the battle the way a real victory does. */
+function winBattle(session) {
+  for (const unit of session.battle.units) {
+    if (unit.team === 'torment') unit.health = 0;
+  }
+  session.battle.checkOutcome();
   session.settle();
-  assert.equal(session.screen, 'result');
-  assert.equal(session.outcome, 'victory');
-  assert.equal(session.unlocked, 2);
-  assert.equal(session.results.length, 1);
+}
 
-  session.receive({ type: 'continue' });
-  assert.equal(session.screen, 'battle');
-  assert.equal(session.encounterIndex, 1);
-  assert.equal(session.battle.encounter, 1);
-
-  assert.throws(() => session.start(2), /sealed/);
+test('a new game starts in the village with the chosen heroine and her starting cards', () => {
+  const session = new Session(42);
+  assert.equal(session.screen, 'title');
+  session.receive({ type: 'newGame', starter: 'finella' });
+  assert.equal(session.screen, 'village');
+  assert.deepEqual(session.profile.party, ['finella']);
+  assert.deepEqual(session.profile.cards.finella, STARTING_CARDS.finella);
+  assert.equal(session.profile.honor, 0);
+  assert.equal(session.profile.gold, 0);
 });
 
-test('retry rebuilds the same encounter and defeat unlocks nothing', () => {
+test('starting cards are a strict subset of a heroine’s deck', () => {
+  for (const id of HEROINE_IDS) {
+    const deck = heroineDeck(id);
+    assert.ok(STARTING_CARDS[id].length < deck.length, `${id} starts with fewer cards`);
+    for (const cardId of STARTING_CARDS[id]) assert.ok(deck.includes(cardId));
+  }
+});
+
+test('battles fight with the owned cards, and kills plus victory pay out', () => {
+  const session = new Session(42);
+  session.receive({ type: 'newGame', starter: 'aislinn' });
+  session.start(0);
+  assert.equal(session.screen, 'battle');
+  assert.equal(session.battle.units.filter((unit) => unit.team === 'allies').length, 1);
+  const hero = session.battle.units.find((unit) => unit.team === 'allies');
+  assert.deepEqual(
+    [...hero.hand, ...hero.deck].sort(),
+    [...STARTING_CARDS.aislinn].sort(),
+  );
+
+  winBattle(session);
+  const kills = ENCOUNTERS[0].enemies.length;
+  assert.equal(session.screen, 'result');
+  assert.equal(session.outcome, 'victory');
+  assert.equal(session.rewards.kills, kills);
+  assert.equal(session.profile.honor, kills * HONOR_PER_KILL);
+  assert.equal(session.profile.gold, kills * GOLD_PER_KILL + GOLD_PER_VICTORY);
+});
+
+test('kills pay honor even when the battle is lost', () => {
   const session = new Session(7);
+  session.receive({ type: 'newGame', starter: 'atlanta' });
+  session.start(0);
+  const enemy = session.battle.units.find((unit) => unit.team === 'torment');
+  enemy.health = 0;
+  session.battle.finish('defeat');
+  session.settle();
+  assert.equal(session.outcome, 'defeat');
+  assert.equal(session.profile.honor, HONOR_PER_KILL);
+  assert.equal(session.profile.gold, GOLD_PER_KILL, 'a defeat pays no victory gold');
+});
+
+test('retry rebuilds the same encounter with the same party', () => {
+  const session = new Session(7);
+  session.receive({ type: 'newGame', starter: 'aislinn' });
   session.start(0);
   const firstSerial = session.serial;
   session.battle.finish('defeat');
   session.settle();
-  assert.equal(session.unlocked, 1);
   session.receive({ type: 'retry' });
   assert.equal(session.screen, 'battle');
   assert.equal(session.encounterIndex, 0);
   assert.equal(session.serial, firstSerial + 1);
+  assert.equal(session.battle.units.filter((unit) => unit.team === 'allies').length, 1);
+});
+
+test('recruiting spends honor and the new heroine joins with her starting cards', () => {
+  const session = new Session(5);
+  session.receive({ type: 'newGame', starter: 'aislinn' });
+  assert.throws(() => session.receive({ type: 'recruit', heroine: 'finella' }), /honor/);
+
+  session.profile.honor = RECRUIT_HONOR.finella;
+  session.receive({ type: 'recruit', heroine: 'finella' });
+  assert.equal(session.profile.honor, 0);
+  assert.deepEqual(session.profile.party, ['aislinn', 'finella']);
+  assert.deepEqual(session.profile.cards.finella, STARTING_CARDS.finella);
+  assert.throws(() => session.receive({ type: 'recruit', heroine: 'finella' }), /already/);
+
+  session.start(0);
+  assert.equal(session.battle.units.filter((unit) => unit.team === 'allies').length, 2);
+});
+
+test('the market sells only unowned cards of recruited heroines, for gold', () => {
+  const session = new Session(5);
+  session.receive({ type: 'newGame', starter: 'aislinn' });
+  assert.throws(
+    () => session.receive({ type: 'buy', card: 'widows-due' }),
+    /Recruit finella/,
+  );
+
+  session.profile.gold = 1000;
+  assert.throws(
+    () => session.receive({ type: 'buy', card: 'mist-lance' }),
+    /already owned/,
+  );
+
+  session.receive({ type: 'buy', card: 'wind-tales' });
+  assert.ok(session.profile.cards.aislinn.includes('wind-tales'));
+  assert.equal(session.profile.gold, 1000 - cardPrice(cardById('wind-tales')));
+
+  session.profile.gold = 0;
+  assert.throws(() => session.receive({ type: 'buy', card: 'lullaby' }), /costs/);
+});
+
+test('a battle saved mid-fight resumes exactly where it stopped', () => {
+  const session = new Session(21);
+  session.receive({ type: 'newGame', starter: 'atlanta' });
+  session.start(0);
+  session.receive({ type: 'battle', command: { type: 'endTurn' } });
+  while (session.needsEnemyTurn()) session.enemyAct();
+
+  const saved = JSON.parse(JSON.stringify(session.serialize()));
+  const resumed = new Session(1);
+  resumed.load(saved);
+  assert.equal(resumed.screen, 'battle');
+  assert.deepEqual(resumed.battle.snapshot(), session.battle.snapshot());
+
+  // Both sides keep the same random sequence, so the next actions agree.
+  const playOn = (target) => {
+    const events = [];
+    for (let step = 0; step < 60 && !target.battle.outcome; step += 1) {
+      if (target.needsEnemyTurn()) {
+        events.push(...target.enemyAct());
+      } else {
+        target.receive({ type: 'battle', command: { type: 'endTurn' } });
+      }
+    }
+    return events.map((event) => event.type).join(',');
+  };
+  assert.equal(playOn(resumed), playOn(session));
+});
+
+test('only the village and a battle can be saved', () => {
+  const session = new Session(3);
+  assert.equal(session.canSave(), false, 'no save on the title screen');
+  session.receive({ type: 'newGame', starter: 'finella' });
+  assert.equal(session.canSave(), true);
+  session.start(0);
+  winBattle(session);
+  assert.equal(session.canSave(), false, 'no save on the result screen');
+});
+
+test('loading rejects saves from another version and damaged battles', () => {
+  const session = new Session(3);
+  session.receive({ type: 'newGame', starter: 'finella' });
+  const state = session.serialize();
+  assert.throws(() => new Session().load({ ...state, version: 99 }), /different version/);
+  assert.throws(
+    () => new Session().load({ ...state, screen: 'battle', battle: null }),
+    /damaged/,
+  );
+  assert.throws(
+    () => new Session().load({ ...state, profile: { ...state.profile, party: ['nobody'] } }),
+    /damaged/,
+  );
 });
 
 test('battle snapshots expose the active hand and reachable hexes', () => {
   const session = new Session(9);
+  session.receive({ type: 'newGame', starter: 'finella' });
   session.start(0);
   const snapshot = session.snapshot();
   assert.equal(snapshot.screen, 'battle');
-  assert.equal(snapshot.battle.hand.length, 4, 'three drawn at the start plus one on the first turn');
+  assert.equal(snapshot.battle.hand.length, STARTING_CARDS.finella.length, 'the starting cards fill the hand');
   assert.ok(snapshot.battle.reachable.length > 0);
   assert.equal(snapshot.battle.fervor, 4, 'starts at 2 and gains 2 on the first turn');
   assert.ok(snapshot.battle.log.length > 0);
@@ -495,14 +641,16 @@ test('battle snapshots expose the active hand and reachable hexes', () => {
 
 // ------------------------------------------------------------ integration
 
-test('every encounter builds a legal battle with the three heroines', () => {
-  for (let index = 0; index < 3; index += 1) {
-    const battle = new Battle(battleSpec(index), 11 + index);
-    assert.equal(battle.encounter, index);
-    assert.equal(battle.livingUnits('allies').length, 3);
+test('the encounter builds a legal battle for every heroine who can take the field', () => {
+  for (const heroine of HEROINE_IDS) {
+    const battle = new Battle(battleSpec(0, [heroine]), 11);
+    assert.equal(battle.encounter, 0);
+    assert.equal(battle.livingUnits('allies').length, 1);
     assert.ok(battle.livingUnits('torment').length >= 2);
-    assert.ok(battle.snapshot().turnOrder.length >= 5);
+    assert.ok(battle.snapshot().turnOrder.length >= 3);
   }
+  const full = new Battle(battleSpec(0), 11);
+  assert.equal(full.livingUnits('allies').length, 3);
 });
 
 function playSimpleTurn(battle) {
@@ -544,7 +692,7 @@ test('a whole encounter can be played to a result without stalling', () => {
 });
 
 test('enemy turns always take an available attack across many seeds', () => {
-  for (let encounter = 0; encounter < 3; encounter += 1) {
+  for (let encounter = 0; encounter < ENCOUNTERS.length; encounter += 1) {
     for (let seed = 1; seed <= 12; seed += 1) {
       const battle = new Battle(battleSpec(encounter), seed);
       let enemyTurns = 0;
