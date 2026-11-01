@@ -20,6 +20,8 @@ export const HERO_MODEL_DIR = 'assets/models/';
 
 export const HERO_MODEL_FILES = {
   aislinn: 'aislinn.glb',
+  finella: 'finella.glb',
+  atlanta: 'atlanta.glb',
 };
 
 export const GROUND_TEXTURE = 'assets/textures_fantasy/floor_stone.png';

@@ -126,7 +126,7 @@ scripts/shot.js     screenshot and smoke-test harness
 scripts/check.js    Bun build check for every browser module
 scripts/bundle.js   produces the deployable dist/ bundle
 tools/model-gallery.html  contact sheet of every GLB under assets/
-tools/blender/      headless Blender build/export helpers and Aislinn's source
+tools/blender/      headless Blender build/export helpers and heroine sources
 tests/              Bun tests for the grid and rules engine
 vendor/             pinned Three.js module and GLTFLoader addons
 assets/             castle kit, textures, heroine models, and game icons
@@ -192,8 +192,12 @@ blender -b my-model.blend -P tools/blender/export_glb.py -- --out assets/models/
 # Build and export the example prop, to check the whole pipeline.
 blender -b --factory-startup -P tools/blender/example_prop.py -- --out /tmp/shard.glb
 
-# Rebuild Aislinn's heroine model from its procedural source.
+# Rebuild the heroine models from their procedural sources.
 blender -b --factory-startup -P tools/blender/aislinn.py -- --out assets/models/aislinn.glb
+blender -b --factory-startup -P tools/blender/finella.py -- --out assets/models/finella.glb
+blender -b --factory-startup -P tools/blender/atlanta.py -- --out assets/models/atlanta.glb
+
+# The heroine scripts share their geometry helpers in hero_parts.py.
 
 # Inspect, validate, or optimise a GLB.
 bunx @gltf-transform/cli inspect assets/models/my-model.glb
@@ -207,10 +211,15 @@ that heroine's procedural silhouette with the GLB whenever the file loads.
 
 ## Assets
 
-- Authored heroine model: `assets/models/aislinn.glb`, built by
-  `tools/blender/aislinn.py` (about 26k triangles, no textures). She is the
-  pale dreamweaver of Lake Bala in a thin slip dress, bare feet in the lake
-  mist, long moonlit hair, and floating orbs of mist.
+- Authored heroine models in `assets/models/`, built by the per-heroine Blender
+  sources in `tools/blender/` on the shared `hero_parts.py` helpers. Each is
+  about 15–28k triangles with no textures:
+  - `aislinn.glb` — the pale dreamweaver of Lake Bala in a thin slip dress, bare
+    feet in the lake mist, long moonlit hair, and floating orbs of mist.
+  - `finella.glb` — the hooded assassin in dark leather, with a ragged cloak,
+    gold buckles, a side braid, and twin daggers.
+  - `atlanta.glb` — the huntress in a layered green tunic, with a feathered
+    mantle, a quiver of arrows, and a tall recurve bow.
 - Modular castle objects and textures from the bundled `assets/castle_objects`
   kit (walls, towers, gate, trees, props).
 - Fantasy ground textures from `assets/textures_fantasy`.
@@ -220,7 +229,7 @@ that heroine's procedural silhouette with the GLB whenever the file loads.
 
 ## Prototype limits
 
-Aislinn uses an authored GLB; Finella and Atlanta are still procedural
+All three heroines use authored GLBs; enemy units are still procedural
 silhouettes. There is no campaign persistence, town economy, or equipment. The
 old Rust / Bevy game code and its save format were removed; the repository now
 contains this web game plus the original asset library and character notes.
