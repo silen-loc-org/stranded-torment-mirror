@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DIRT_TEXTURE, HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, VILLAGE_GROUND_TEXTURE, VILLAGE_PATH_TEXTURE, VILLAGE_WATER_TEXTURE } from './assets.js';
+import { HERO_MODEL_DIR, HERO_MODEL_FILES, MODEL_DIR, MODEL_FILES, VILLAGE_WATER_TEXTURE } from './assets.js';
 import * as hex from './hex.js';
 
 const STATUS_COLORS = {
@@ -235,13 +235,17 @@ function runeTexture(size = 512) {
   return texture;
 }
 
-/** Relief map for the dirt: layered value noise turned into tangent-space normals. */
-function dirtNormalTexture(size = 512) {
-  const random = seeded(9182);
-  const octaves = [6, 12, 24, 48].map((cells, index) => ({
-    cells,
+/**
+ * Layered value noise over a square field, sampled on a wrapped grid so every
+ * octave tiles at the canvas edge. The raw sum is returned along with the
+ * generator, so a caller can keep drawing from the same deterministic stream.
+ */
+function valueNoiseField(size, seed, cells = [6, 12, 24, 48]) {
+  const random = seeded(seed);
+  const octaves = cells.map((count, index) => ({
+    cells: count,
     amplitude: 0.55 / (index + 1),
-    grid: Array.from({ length: cells * cells }, () => random()),
+    grid: Array.from({ length: count * count }, () => random()),
   }));
   const wrap = (value, cells) => ((value % cells) + cells) % cells;
   const sample = (layer, u, v) => {
@@ -264,15 +268,35 @@ function dirtNormalTexture(size = 512) {
     return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
   };
 
-  const height = new Float32Array(size * size);
+  const field = new Float32Array(size * size);
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       let value = 0;
       for (const layer of octaves) value += sample(layer, x / size, y / size) * layer.amplitude;
-      // Fine grit keeps the surface from looking like soft cloth.
-      value += (random() - 0.5) * 0.06;
-      height[y * size + x] = value;
+      field[y * size + x] = value;
     }
+  }
+  return { field, random };
+}
+
+/**
+ * Redraws a ground detail once per wrapped neighbour, so nothing is clipped at
+ * the tile edge and the map stays seamless when it repeats every metre.
+ */
+function tileDrawable(size, draw) {
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      draw(dx * size, dy * size);
+    }
+  }
+}
+
+/** Relief map for the dirt: layered value noise turned into tangent-space normals. */
+function dirtNormalTexture(size = 512) {
+  const { field, random } = valueNoiseField(size, 9182);
+  for (let index = 0; index < field.length; index += 1) {
+    // Fine grit keeps the surface from looking like soft cloth.
+    field[index] += (random() - 0.5) * 0.06;
   }
 
   const canvas = document.createElement('canvas');
@@ -280,7 +304,7 @@ function dirtNormalTexture(size = 512) {
   canvas.height = size;
   const context = canvas.getContext('2d');
   const image = context.createImageData(size, size);
-  const at = (x, y) => height[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
+  const at = (x, y) => field[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
   const strength = 3.2;
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
@@ -303,7 +327,7 @@ function dirtNormalTexture(size = 512) {
   return texture;
 }
 
-/** Tileable grit and tiny chips that give the dirt close-up texture. */
+/** Tileable grit and tiny chips that sparkle over the painted dirt. */
 function dirtGrainTexture(size = 256) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -335,6 +359,255 @@ function dirtGrainTexture(size = 256) {
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(14, 10);
   texture.anisotropy = 4;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * Painted dirt for the battlefield floor. The kit's ground maps are 64px, which
+ * smears into soft blobs as soon as a tile covers a metre; this one is painted
+ * at 512px so crumbs, gravel and cracks still read under the camera's eye. The
+ * wash and every stone wrap at the tile edge, so the repeat stays seamless.
+ */
+function paintedDirtTexture(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  // The tile is only a metre wide, so the wash is pushed to the finer octaves:
+  // broad blobs read as a woven lattice once the field is tiled that tightly.
+  const { field, random } = valueNoiseField(size, 6131, [12, 24, 48, 96]);
+
+  // Damp soil in the hollows, sun-bleached crumbs over the crowns. The range is
+  // kept narrow on purpose: contrast here repeats, so the crumbs below carry
+  // the detail instead.
+  const dark = [78, 62, 48];
+  const light = [118, 98, 79];
+  const image = context.createImageData(size, size);
+  for (let index = 0; index < size * size; index += 1) {
+    const wash = Math.min(1, Math.max(0, (field[index] - 0.4) * 1.9));
+    const grit = 0.93 + random() * 0.14;
+    for (let channel = 0; channel < 3; channel += 1) {
+      image.data[index * 4 + channel] = Math.min(
+        255,
+        (dark[channel] + (light[channel] - dark[channel]) * wash) * grit,
+      );
+    }
+    image.data[index * 4 + 3] = 255;
+  }
+  context.putImageData(image, 0, 0);
+
+  // Every speck is drawn once per wrapped neighbour, so nothing is cut off at
+  // the tile edge and the seam never shows as a line of halved stones.
+  const speck = (x, y, draw) => {
+    tileDrawable(size, (dx, dy) => draw(x + dx, y + dy));
+  };
+
+  // Crumbs of dry earth, lit from above with a shadow tucked underneath.
+  for (let index = 0; index < 1400; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 0.4 + random() * 1.1;
+    const pale = 128 + random() * 64;
+    speck(x, y, (px, py) => {
+      context.fillStyle = `rgba(${pale | 0}, ${(pale * 0.92) | 0}, ${(pale * 0.78) | 0}, ${
+        0.3 + random() * 0.4
+      })`;
+      context.beginPath();
+      context.arc(px, py, radius, 0, Math.PI * 2);
+      context.fill();
+    });
+  }
+
+  // Gravel: a lit face over a dark underside so the floor keeps relief where
+  // the normal map is too fine to carry it.
+  for (let index = 0; index < 340; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 1.4 + random() * 2.6;
+    const angle = random() * Math.PI * 2;
+    const pale = 132 + random() * 62;
+    speck(x, y, (px, py) => {
+      context.save();
+      context.translate(px, py);
+      context.rotate(angle);
+      context.fillStyle = 'rgba(32, 22, 15, 0.5)';
+      context.beginPath();
+      context.ellipse(0.7, 0.9, radius, radius * 0.74, 0, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = `rgb(${pale | 0}, ${(pale * 0.94) | 0}, ${(pale * 0.82) | 0})`;
+      context.beginPath();
+      context.ellipse(0, 0, radius, radius * 0.74, 0, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+    });
+  }
+
+  // Clods of turned earth, darker than the wash they sit in.
+  for (let index = 0; index < 700; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 0.8 + random() * 2.4;
+    speck(x, y, (px, py) => {
+      context.fillStyle = `rgba(38, 27, 19, ${0.16 + random() * 0.24})`;
+      context.beginPath();
+      context.arc(px, py, radius, 0, Math.PI * 2);
+      context.fill();
+    });
+  }
+
+  // Hairline cracks in the baked surface, kept short so they read as cracks
+  // rather than as drawn lines.
+  context.lineCap = 'round';
+  for (let index = 0; index < 14; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const steps = [];
+    let cx = x;
+    let cy = y;
+    const count = 2 + Math.floor(random() * 4);
+    for (let step = 0; step < count; step += 1) {
+      cx += (random() - 0.5) * 26;
+      cy += (random() - 0.5) * 26;
+      steps.push([cx, cy]);
+    }
+    const alpha = 0.12 + random() * 0.14;
+    const width = 0.6 + random() * 0.9;
+    speck(x, y, (dx, dy) => {
+      context.strokeStyle = `rgba(34, 24, 16, ${alpha})`;
+      context.lineWidth = width;
+      context.beginPath();
+      context.moveTo(x + dx, y + dy);
+      for (const [px, py] of steps) context.lineTo(px + dx, py + dy);
+      context.stroke();
+    });
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * Painted grass for the village lawn. Same story as the dirt: the kit's 64px
+ * green turns into soft blobs at close range, so the blades are drawn here at
+ * 512px and wrapped at the tile edge to keep the repeat seamless.
+ */
+function paintedGrassTexture(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const { field, random } = valueNoiseField(size, 4207, [16, 32, 64, 128]);
+
+  // Shaded roots and sunlit crowns, so the lawn has depth before a single blade
+  // is drawn on top of it. The structure sits a few centimetres across: broad
+  // patches would read as a lattice once the tile repeats every metre.
+  const dark = [34, 58, 46];
+  const light = [82, 116, 76];
+  const image = context.createImageData(size, size);
+  for (let index = 0; index < size * size; index += 1) {
+    const wash = Math.min(1, Math.max(0, (field[index] - 0.4) * 2));
+    const grit = 0.94 + random() * 0.12;
+    for (let channel = 0; channel < 3; channel += 1) {
+      image.data[index * 4 + channel] = Math.min(
+        255,
+        (dark[channel] + (light[channel] - dark[channel]) * wash) * grit,
+      );
+    }
+    image.data[index * 4 + 3] = 255;
+  }
+  context.putImageData(image, 0, 0);
+
+  const speck = (x, y, draw) => {
+    tileDrawable(size, (dx, dy) => draw(x + dx, y + dy));
+  };
+
+  // Sere patches where the ground is thin, and darker hollows between tufts.
+  for (let index = 0; index < 60; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 10 + random() * 34;
+    const dry = random() < 0.45;
+    const [r, g, b] = dry ? [126, 112, 64] : [24, 38, 26];
+    const alpha = dry ? 0.14 + random() * 0.14 : 0.16 + random() * 0.16;
+    speck(x, y, (px, py) => {
+      const gradient = context.createRadialGradient(px, py, 0, px, py, radius);
+      gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${alpha})`);
+      gradient.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      context.fillStyle = gradient;
+      context.beginPath();
+      context.arc(px, py, radius, 0, Math.PI * 2);
+      context.fill();
+    });
+  }
+
+  // Blades: short, leaning strokes in a handful of greens. Laid down loose so
+  // the lawn has a grain to it rather than a carpet of even noise.
+  const greens = ['#33482c', '#3c5232', '#455b38', '#4e643d', '#586d43', '#62774a', '#738554', '#7f905c'];
+  const blade = (x, y, length, lean, width, color, alpha) => {
+    context.globalAlpha = alpha;
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.quadraticCurveTo(x + lean * 0.3, y - length * 0.62, x + lean, y - length);
+    context.stroke();
+  };
+  context.lineCap = 'round';
+  for (let index = 0; index < 3400; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const length = 5 + random() * 12;
+    const lean = (random() - 0.5) * 9;
+    const width = 0.7 + random() * 0.9;
+    const color = greens[Math.floor(random() * greens.length)];
+    const alpha = 0.45 + random() * 0.45;
+    speck(x, y, (px, py) => blade(px, py, length, lean, width, color, alpha));
+  }
+
+  // A few denser tufts break the evenness without turning into polka dots.
+  for (let index = 0; index < 40; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const spread = 3 + random() * 7;
+    const count = 10 + Math.floor(random() * 9);
+    const stems = Array.from({ length: count }, () => ({
+      dx: (random() - 0.5) * spread * 2,
+      dy: (random() - 0.5) * spread,
+      length: 7 + random() * 12,
+      lean: (random() - 0.5) * 11,
+      width: 0.8 + random() * 0.9,
+      color: greens[Math.floor(random() * greens.length)],
+      alpha: 0.5 + random() * 0.45,
+    }));
+    speck(x, y, (px, py) => {
+      for (const stem of stems) {
+        blade(px + stem.dx, py + stem.dy, stem.length, stem.lean, stem.width, stem.color, stem.alpha);
+      }
+    });
+  }
+
+  // Seed heads and the odd pale flower, sparse enough to read as chance.
+  context.globalAlpha = 1;
+  for (let index = 0; index < 90; index += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 0.5 + random() * 0.8;
+    const pale = 190 + random() * 45;
+    speck(x, y, (px, py) => {
+      context.fillStyle = `rgba(${pale | 0}, ${(pale * 0.97) | 0}, ${(pale * 0.82) | 0}, 0.55)`;
+      context.beginPath();
+      context.arc(px, py, radius, 0, Math.PI * 2);
+      context.fill();
+    });
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -605,6 +878,14 @@ const TOWER_COURSES = 2; // drum modules above the base before the crown
 const GATE_SCALE = 1.5; // gatehouse block; a multiple of the segment so it tiles cleanly
 const GATE_TOWER_OFFSET = 2; // from the gate centre to the towers that flank it
 const BUTTRESS_SCALE = 1.4; // wall-detail pilaster; stops short of the wall head
+// A ground tile covers about a metre. Any wider and its crumbs and blades read
+// as boulders beside the units; any tighter and the repeat shows as a lattice
+// under the camera.
+const DIRT_TILE = 1.1;
+const VILLAGE_GROUND_TILE = 1.25;
+const VILLAGE_GROUND_SIZE = 400; // the grass plane runs out past the fog
+const VILLAGE_ROAD_WIDTH = 4.8;
+const VILLAGE_ROAD_LENGTH = 34;
 
 // The village is a separate scene behind the menus, so the battle scene stays
 // exactly as it is. Its defended wall is the village border. The level, the
@@ -739,22 +1020,29 @@ export class BattleView {
     );
     this.heroAnimations = Object.fromEntries(heroes.map(([name, , animations]) => [name, animations]));
 
-    try {
-      this.dirtTexture = await this.loadTexture(DIRT_TEXTURE, 6, 4.5);
-      // The same clods make the relief map, but luminance data must not be
-      // sRGB-decoded the way the albedo is.
-      this.dirtBumpTexture = this.dirtTexture.clone();
-      this.dirtBumpTexture.colorSpace = THREE.NoColorSpace;
-      this.dirtBumpTexture.needsUpdate = true;
-    } catch (error) {
-      console.warn('Could not load dirt texture', error);
-      this.dirtTexture = null;
-      this.dirtBumpTexture = null;
-    }
+    // The floor is painted rather than loaded: the kit's ground maps are 64px,
+    // which turns into soft blobs as soon as a tile covers a metre. Keeping the
+    // tile near a metre puts the crumbs and blades on the scale of the units.
+    this.dirtTexture = this.tileGround(paintedDirtTexture(), 1, 1);
+    // The same clods make the relief map, but luminance data must not be
+    // sRGB-decoded the way the albedo is.
+    this.dirtBumpTexture = this.dirtTexture.clone();
+    this.dirtBumpTexture.colorSpace = THREE.NoColorSpace;
+    this.dirtBumpTexture.needsUpdate = true;
 
-    this.villageGroundTexture = await this.loadOptionalTexture(VILLAGE_GROUND_TEXTURE, 70, 70);
-    this.villagePathTexture = await this.loadOptionalTexture(VILLAGE_PATH_TEXTURE, 1, 14);
-    this.villageWaterTexture = await this.loadOptionalTexture(VILLAGE_WATER_TEXTURE, 4, 4);
+    this.villageGroundTexture = this.tileGround(
+      paintedGrassTexture(),
+      VILLAGE_GROUND_SIZE / VILLAGE_GROUND_TILE,
+      VILLAGE_GROUND_SIZE / VILLAGE_GROUND_TILE,
+    );
+    // The road is the same dirt underfoot, cut to whole tiles across its width
+    // so the map does not stop mid-clod at the edge of the plane.
+    this.villagePathTexture = this.tileGround(
+      this.dirtTexture.clone(),
+      Math.round(VILLAGE_ROAD_WIDTH / VILLAGE_GROUND_TILE),
+      Math.round(VILLAGE_ROAD_LENGTH / VILLAGE_GROUND_TILE),
+    );
+    this.villageWaterTexture = await this.loadOptionalTexture(VILLAGE_WATER_TEXTURE, 5, 5);
 
     this.environment = this.buildEnvironment();
     this.buildLighting();
@@ -783,10 +1071,22 @@ export class BattleView {
 
   async loadTexture(path, repeatX, repeatY) {
     const texture = await new THREE.TextureLoader().loadAsync(path);
+    this.tileGround(texture, repeatX, repeatY);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  /**
+   * Tiles a ground map at the given repeat. The far half of the field is always
+   * seen at a grazing angle, where small tiles smear into mush; a little
+   * anisotropic filtering holds them together without keeping a sharp mip that
+   * would let the repeat show as a lattice at the horizon.
+   */
+  tileGround(texture, repeatX, repeatY) {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(repeatX, repeatY);
-    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
     return texture;
   }
 
@@ -912,9 +1212,10 @@ export class BattleView {
     // ground is swallowed by shadow, so the Torment still arrives out of the
     // dark instead of off a lawn.
     const fieldExtent = 220;
-    if (this.dirtTexture) this.dirtTexture.repeat.set(80, 80);
-    if (this.dirtBumpTexture) this.dirtBumpTexture.repeat.set(80, 80);
-    if (this.dirtNormalTexture) this.dirtNormalTexture.repeat.set(80, 80);
+    const dirtRepeat = Math.round(fieldExtent / DIRT_TILE);
+    for (const texture of [this.dirtTexture, this.dirtBumpTexture, this.dirtNormalTexture]) {
+      if (texture) this.tileGround(texture, dirtRepeat, dirtRepeat);
+    }
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(fieldExtent, fieldExtent),
       new THREE.MeshStandardMaterial({
@@ -1038,13 +1339,15 @@ export class BattleView {
     shade.renderOrder = 1;
     this.scene.add(shade);
 
-    // Crisp grit close to the camera; the dirt map alone goes soft underfoot.
+    // Grit sits over the painted dirt. The base map now carries its own
+    // crumbs, so this only adds a fine sparkle rather than standing in for the
+    // detail the old 64px map could not hold.
     const grain = new THREE.Mesh(
       new THREE.PlaneGeometry(halfWidth * 2 - 0.1, halfDepth * 2 - 0.1),
       new THREE.MeshStandardMaterial({
         map: this.dirtGrainTexture,
         transparent: true,
-        opacity: 0.7,
+        opacity: 0.34,
         roughness: 1,
         metalness: 0,
         depthWrite: false,
@@ -1577,7 +1880,10 @@ export class BattleView {
       roughness: 1,
       metalness: 0,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMaterial);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(VILLAGE_GROUND_SIZE, VILLAGE_GROUND_SIZE),
+      groundMaterial,
+    );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.06;
     ground.receiveShadow = true;
@@ -1592,7 +1898,7 @@ export class BattleView {
       transparent: true,
       opacity: 0.82,
     });
-    const path = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 34), pathMaterial);
+    const path = new THREE.Mesh(new THREE.PlaneGeometry(VILLAGE_ROAD_WIDTH, VILLAGE_ROAD_LENGTH), pathMaterial);
     path.rotation.x = -Math.PI / 2;
     path.position.set(0, 0.004, -1);
     path.receiveShadow = true;
