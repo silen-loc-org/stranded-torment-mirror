@@ -30,6 +30,22 @@ function flatDirection(from, to) {
   return new THREE.Vector3(dx / length, 0, dz / length);
 }
 
+/** Soft black falloff that pools shadow over the open side of the arena. */
+function shadeTexture(size = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const gradient = context.createLinearGradient(0, 0, size, 0);
+  gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  gradient.addColorStop(0.4, 'rgba(0, 0, 0, 0.45)');
+  gradient.addColorStop(0.72, 'rgba(0, 0, 0, 0.78)');
+  gradient.addColorStop(1, 'rgba(0, 0, 0, 0.95)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(canvas);
+}
+
 /** Soft white radial falloff, used for glows, shadows and torch sprites. */
 function radialTexture(size = 128) {
   const canvas = document.createElement('canvas');
@@ -211,8 +227,8 @@ function runeTexture(size = 512) {
 // The field runs left to right, so the walls are wider than they are deep.
 const CASTLE_SCALE = 0.5;
 const WALL_COURSES = 4; // stacked modules under the parapet: two units of stone
-const WALLS_ACROSS = 33; // segments along the long north and south walls; odd, so the gate sits centred
-const WALLS_DEEP = 24; // segments along the short east and west walls
+const WALLS_ACROSS = 33; // segments along the long north and south walls
+const WALLS_DEEP = 24; // segments along the walled west side
 const TOWER_SCALE = 1; // corner drums are chunkier than the curtain wall
 const TOWER_COURSES = 2; // drum modules above the base before the crown
 const GATE_SCALE = 1.5; // gatehouse block; a multiple of the segment so it tiles cleanly
@@ -449,26 +465,42 @@ export class BattleView {
   }
 
   buildArena() {
+    // Segments tile each wall edge exactly. Courses stack the same module over
+    // itself so the curtain wall reads as masonry rather than a rim. Three
+    // sides are walled; the east side is open to the dark, and the gatehouse
+    // stands on the west so the heroines deploy at their own gate.
+    const segment = CASTLE_SCALE;
+    const halfWidth = (WALLS_ACROSS * segment) / 2;
+    const halfDepth = (WALLS_DEEP * segment) / 2;
+    const wallTop = WALL_COURSES * segment;
+    const gateHalf = GATE_SCALE / 2;
+    // WALLS_DEEP is even, so the three-segment gatehouse sits half a segment
+    // off the wall's midpoint to line up with whole blocks on both sides.
+    const gateZ = segment / 2;
+
+    // The lit flagstones stop under the platform edge. Past the open wall the
+    // ground turns to unlit black and the fog takes it, so the Torment walks
+    // out of darkness rather than off a lawn.
+    const darkEdge = halfWidth - segment;
     const groundMaterial = new THREE.MeshStandardMaterial({
       color: 0x453a4f,
       map: this.groundTexture,
       roughness: 1,
       metalness: 0,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(64, 64), groundMaterial);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(darkEdge + 32, 64), groundMaterial);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.24;
+    ground.position.set((darkEdge - 32) / 2, -0.24, 0);
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // Segments tile each wall edge exactly. Courses stack the same module over
-    // itself so the curtain wall reads as masonry rather than a rim, and the
-    // gatehouse takes the centre of the north wall.
-    const segment = CASTLE_SCALE;
-    const halfWidth = (WALLS_ACROSS * segment) / 2;
-    const halfDepth = (WALLS_DEEP * segment) / 2;
-    const wallTop = WALL_COURSES * segment;
-    const gateHalf = GATE_SCALE / 2;
+    const darkGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(32 - darkEdge, 64),
+      new THREE.MeshStandardMaterial({ color: 0x0a0610, roughness: 1, metalness: 0 }),
+    );
+    darkGround.rotation.x = -Math.PI / 2;
+    darkGround.position.set((darkEdge + 32) / 2, -0.24, 0);
+    this.scene.add(darkGround);
 
     const batches = new Map();
     const add = (name, place) => {
@@ -486,8 +518,6 @@ export class BattleView {
       const loopDeep = 3.25;
       for (let i = 0; i < WALLS_ACROSS; i += 1) {
         const x = -halfWidth + segment / 2 + i * segment;
-        // The gatehouse replaces the wall blocks it stands in for.
-        if (y < GATE_SCALE && Math.abs(x) < gateHalf - 1e-6) continue;
         const windowed = topCourse && Math.abs(Math.abs(x) - loopAcross) < 1e-6;
         add(windowed ? 'window' : 'wall', {
           x,
@@ -500,19 +530,15 @@ export class BattleView {
       }
       for (let j = 0; j < WALLS_DEEP; j += 1) {
         const z = -halfDepth + segment / 2 + j * segment;
+        // The gatehouse replaces the lower wall blocks it stands in for; the
+        // top course carries over as its lintel.
+        if (y < GATE_SCALE && Math.abs(z - gateZ) < gateHalf - 1e-6) continue;
         const windowed = topCourse && Math.abs(Math.abs(z) - loopDeep) < 1e-6;
         add(windowed ? 'window' : 'wall', {
           x: -halfWidth,
           y,
           z,
           rotationY: windowed ? -Math.PI / 2 : Math.PI / 2,
-          scale: CASTLE_SCALE,
-        });
-        add(windowed ? 'window' : 'wall', {
-          x: halfWidth,
-          y,
-          z,
-          rotationY: windowed ? Math.PI / 2 : -Math.PI / 2,
           scale: CASTLE_SCALE,
         });
       }
@@ -527,8 +553,7 @@ export class BattleView {
     const parapetInset = 0.6 * parapet - segment / 2; // line the lip up with the outer face
     const northGaps = new Set([4, 13]);
     const southGaps = new Set([2, 9]);
-    const westGaps = new Set([5, 10]);
-    const eastGaps = new Set([3, 8]);
+    const westGaps = new Set([3, 10]);
     for (let i = 0; i < WALLS_ACROSS / 2; i += 1) {
       const x = -halfWidth + parapet / 2 + i * parapet;
       if (!northGaps.has(i)) {
@@ -543,23 +568,19 @@ export class BattleView {
       if (!westGaps.has(j)) {
         add('battlement', { x: -halfWidth + parapetInset, y: wallTop, z, rotationY: Math.PI / 2, scale: parapet });
       }
-      if (!eastGaps.has(j)) {
-        add('battlement', { x: halfWidth - parapetInset, y: wallTop, z, rotationY: -Math.PI / 2, scale: parapet });
-      }
     }
 
-    add('gate', { x: 0, y: 0, z: -halfDepth, rotationY: 0, scale: GATE_SCALE });
+    add('gate', { x: -halfWidth, y: 0, z: gateZ, rotationY: Math.PI / 2, scale: GATE_SCALE });
 
     // Corner towers and the two that flank the gate are each their own stack: a
     // base course, drum courses, a corbel ring, and the open crenellated crown
-    // above the wall head.
+    // above the wall head. The east corners keep only their base, broken down to
+    // a stump where the wall fell away.
     for (const [x, z] of [
       [-halfWidth, -halfDepth],
-      [halfWidth, -halfDepth],
       [-halfWidth, halfDepth],
-      [halfWidth, halfDepth],
-      [-GATE_TOWER_OFFSET, -halfDepth],
-      [GATE_TOWER_OFFSET, -halfDepth],
+      [-halfWidth, gateZ - GATE_TOWER_OFFSET],
+      [-halfWidth, gateZ + GATE_TOWER_OFFSET],
     ]) {
       let y = 0;
       add('towerBase', { x, y, z, rotationY: 0, scale: TOWER_SCALE });
@@ -572,6 +593,9 @@ export class BattleView {
       y += 0.4 * TOWER_SCALE;
       add('towerTop', { x, y, z, rotationY: Math.PI / 8, scale: TOWER_SCALE });
     }
+    for (const z of [-halfDepth, halfDepth]) {
+      add('towerBase', { x: halfWidth, y: 0, z, rotationY: 0, scale: TOWER_SCALE });
+    }
 
     // Buttresses break up the flat curtain and carry the eye up the wall. They
     // stop short of the head, the way a raking buttress does, and skip the
@@ -582,7 +606,6 @@ export class BattleView {
     }
     for (const z of [-4.4, -2.2, 2.2, 4.4]) {
       add('buttress', { x: -halfWidth + segment / 2, y: 0, z, rotationY: Math.PI, scale: BUTTRESS_SCALE });
-      add('buttress', { x: halfWidth - segment / 2, y: 0, z, rotationY: 0, scale: BUTTRESS_SCALE });
     }
 
     const platform = new THREE.Mesh(
@@ -598,6 +621,18 @@ export class BattleView {
     platform.receiveShadow = true;
     platform.castShadow = true;
     this.scene.add(platform);
+
+    // The open side sits in a pool of shadow, so even the near enemy tiles read
+    // as the edge of the dark rather than a lit courtyard. The veil fades in
+    // from the middle of the field and lies just above the flagstones.
+    const shade = new THREE.Mesh(
+      new THREE.PlaneGeometry(halfWidth - 1.5, halfDepth * 2 - 0.1),
+      new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false }),
+    );
+    shade.rotation.x = -Math.PI / 2;
+    shade.position.set(halfWidth - (halfWidth - 1.5) / 2, 0.055, 0);
+    shade.renderOrder = 1;
+    this.scene.add(shade);
 
     const tileGeometry = new THREE.CylinderGeometry(hex.TILE_RADIUS, hex.TILE_RADIUS, 0.1, 6);
     const highlightGeometry = new THREE.CylinderGeometry(hex.TILE_RADIUS - 0.03, hex.TILE_RADIUS - 0.03, 0.02, 6);
@@ -691,16 +726,15 @@ export class BattleView {
       this.scene.add(this.rune);
     }
 
-    // Trees stand outside the walls; shrubs and weeds grow through the ruins in
-    // the courtyard margin.
+    // Trees stand outside the walled sides. Nothing grows on the open east,
+    // where the ground falls away into the dark.
     for (const [x, z] of [
       [-halfWidth - 2.4, -halfDepth + 0.6],
-      [halfWidth + 2.4, -halfDepth + 0.6],
       [-halfWidth - 2.6, 2.4],
-      [halfWidth + 2.6, 2.4],
     ]) {
       this.placeModel('tree', x, 0, z, 0, 0.9);
     }
+    // Shrubs and weeds grow through the ruins in the courtyard margin.
     for (const [x, z, scale] of [
       [-7.45, 2.65, 0.72],
       [7.5, -2.9, 0.75],
@@ -745,12 +779,12 @@ export class BattleView {
 
     for (const [name, placements] of batches) this.placeBatch(name, placements);
 
+    // Only the walled sides carry fire. The open east stays unlit so the
+    // Torment arrives out of the dark instead of out of a torchlit yard.
     const brazierSources = [];
     for (const [x, z] of [
       [-7.2, -4.8],
-      [7.2, -4.8],
       [-7.2, 4.8],
-      [7.2, 4.8],
     ]) {
       this.buildBrazier(x, z);
       brazierSources.push({ x, z, y: 0.82 });
@@ -1580,6 +1614,10 @@ export class BattleView {
   }
 
   handleEvent(event) {
+    if (event.type === 'round') {
+      this.spawnShadowPulse();
+      return;
+    }
     if (event.type === 'line' && event.cells?.length) {
       for (const cell of event.cells) this.spawnBeam(event.from, cell, event.color ?? 0x9fe8ff);
       this.suppressCast = true;
@@ -1974,6 +2012,27 @@ export class BattleView {
     this.effects.push({ mesh, material, life: 0.5, maxLife: 0.5, grow: 1 + radius * 1.6 });
   }
 
+  /**
+   * A breath of dark spills out of the open east side as each round begins, so
+   * the Torment read as stepping out of the black rather than standing in the
+   * yard. It is staging only; the turn order is unchanged.
+   */
+  spawnShadowPulse() {
+    const material = new THREE.MeshBasicMaterial({
+      map: this.glowTexture,
+      color: 0x05030a,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(9, 7), material);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(9.2, 0.058, 0);
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+    this.effects.push({ mesh, material, life: 1.5, maxLife: 1.5, opacity: 0.62, driftX: -2.4 });
+  }
+
   update(dt, snapshot, { hover = null } = {}) {
     this.time += dt;
     for (let index = this.timers.length - 1; index >= 0; index -= 1) {
@@ -2178,6 +2237,7 @@ export class BattleView {
       const progress = 1 - effect.life / effect.maxLife;
       effect.material.opacity = (effect.opacity ?? 0.9) * (1 - progress);
       if (effect.rise) effect.mesh.position.y += effect.rise * dt;
+      if (effect.driftX) effect.mesh.position.x += effect.driftX * dt;
       if (effect.grow) effect.mesh.scale.setScalar(1 + progress * effect.grow);
     }
 
