@@ -1674,7 +1674,7 @@ export class BattleView {
   buildHeroUnit(unit, source) {
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
-    group.rotation.y = unit.team === 'allies' ? Math.PI / 2 : -Math.PI / 2;
+    group.rotation.y = -Math.PI / 2;
 
     // A soft contact shadow grounds the model on the lit tiles.
     const shadow = new THREE.Mesh(
@@ -2012,7 +2012,7 @@ export class BattleView {
     return visual;
   }
 
-  /** Builds an armoured Torment silhouette from primitives. */
+  /** Builds an armoured male Torment figure from primitives. Its front is local +z. */
   buildTormentFigure(unit) {
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
@@ -2035,89 +2035,130 @@ export class BattleView {
       emissive: color.clone().multiplyScalar(0.4),
       emissiveIntensity: 0.45,
     });
+    const cloth = new THREE.MeshStandardMaterial({
+      color: color.clone().multiplyScalar(0.32),
+      roughness: 0.8,
+      metalness: 0.04,
+    });
     armor.envMap = this.environment;
     armor.envMapIntensity = 1.2;
     trim.envMap = this.environment;
     trim.envMapIntensity = 1.5;
     dark.envMap = this.environment;
     dark.envMapIntensity = 0.7;
+    cloth.envMap = this.environment;
+    cloth.envMapIntensity = 0.5;
     const eye = new THREE.MeshBasicMaterial({ color: 0xff5a6a });
 
-    const add = (geometry, material, x, y, z) => {
+    const add = (geometry, material, x, y, z, { rot, scale } = {}) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
+      if (rot) mesh.rotation.set(...rot);
+      if (scale) mesh.scale.set(...scale);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
       return mesh;
     };
+    const ball = (radius, material, x, y, z, scale) =>
+      add(new THREE.SphereGeometry(radius, 12, 9), material, x, y, z, { scale });
 
     let height = 1.2;
     if (unit.shape === 'brute') {
       for (const side of [-1, 1]) {
-        add(new THREE.CylinderGeometry(0.11, 0.09, 0.5, 6), dark, side * 0.19, 0.25, 0);
-        add(new THREE.BoxGeometry(0.22, 0.1, 0.3), dark, side * 0.19, 0.05, 0.06);
+        add(new THREE.CapsuleGeometry(0.12, 0.42, 4, 10), cloth, side * 0.2, 0.5, 0);
+        add(new THREE.CylinderGeometry(0.13, 0.12, 0.36, 10), armor, side * 0.2, 0.4, 0.02);
+        add(new THREE.BoxGeometry(0.26, 0.2, 0.36), dark, side * 0.2, 0.1, 0.05);
       }
-      add(new THREE.BoxGeometry(0.64, 0.62, 0.46), armor, 0, 0.78, 0);
-      add(new THREE.BoxGeometry(0.5, 0.4, 0.06), trim, 0, 0.82, 0.24);
+      ball(0.27, dark, 0, 0.82, 0, [1.05, 0.6, 0.85]);
+      ball(0.36, armor, 0, 1.16, 0, [1.0, 1.08, 0.78]);
+      for (const y of [1.05, 1.17, 1.29]) add(new THREE.BoxGeometry(0.42, 0.05, 0.06), trim, 0, y, 0.27);
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.21, 10, 8), armor, side * 0.4, 1.0, 0);
-        add(new THREE.CylinderGeometry(0.1, 0.09, 0.5, 6), dark, side * 0.47, 0.68, 0.02);
-        add(new THREE.SphereGeometry(0.13, 8, 6), trim, side * 0.47, 0.42, 0.05);
+        ball(0.2, armor, side * 0.44, 1.4, 0, [0.9, 0.75, 1.0]);
+        add(new THREE.ConeGeometry(0.05, 0.2, 6), trim, side * 0.44, 1.56, 0, { rot: [0, 0, -side * 0.35] });
+        add(new THREE.CapsuleGeometry(0.1, 0.42, 4, 10), dark, side * 0.46, 1.02, 0.02);
+        add(new THREE.CylinderGeometry(0.11, 0.1, 0.3, 10), armor, side * 0.47, 0.9, 0.03);
+        ball(0.12, dark, side * 0.48, 0.66, 0.06);
       }
-      add(new THREE.SphereGeometry(0.17, 10, 8), armor, 0, 1.22, 0);
+      add(new THREE.CylinderGeometry(0.15, 0.17, 0.16, 10), dark, 0, 1.56, 0);
+      ball(0.19, armor, 0, 1.66, 0, [1.0, 1.08, 1.05]);
+      add(new THREE.BoxGeometry(0.24, 0.2, 0.07), dark, 0, 1.6, 0.17);
       for (const side of [-1, 1]) {
-        const horn = add(new THREE.ConeGeometry(0.055, 0.32, 6), trim, side * 0.13, 1.42, 0);
-        horn.rotation.z = -side * 0.45;
-        add(new THREE.SphereGeometry(0.035, 6, 6), eye, side * 0.07, 1.22, 0.15);
+        add(new THREE.SphereGeometry(0.03, 6, 6), eye, side * 0.07, 1.7, 0.19);
+        add(new THREE.ConeGeometry(0.06, 0.36, 6), trim, side * 0.17, 1.84, 0, { rot: [0, 0, -side * 0.5] });
       }
-      const haft = add(new THREE.CylinderGeometry(0.028, 0.028, 1.15, 5), dark, 0.63, 0.8, 0.06);
-      haft.rotation.z = -0.12;
-      const axe = add(new THREE.BoxGeometry(0.32, 0.28, 0.1), trim, 0.72, 1.33, 0.06);
-      axe.rotation.z = -0.12;
-      height = 1.7;
+      add(new THREE.CylinderGeometry(0.035, 0.035, 1.7, 6), dark, 0.5, 0.9, 0.08);
+      add(new THREE.BoxGeometry(0.06, 0.42, 0.34), trim, 0.5, 1.6, 0.25);
+      height = 1.86;
     } else if (unit.shape === 'spire') {
-      add(new THREE.ConeGeometry(0.29, 0.98, 8), armor, 0, 0.49, 0);
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.09, 8, 6), trim, side * 0.2, 0.82, 0);
+        add(new THREE.CapsuleGeometry(0.06, 0.5, 4, 8), cloth, side * 0.1, 0.44, 0);
+        add(new THREE.BoxGeometry(0.14, 0.13, 0.28), dark, side * 0.1, 0.07, 0.04);
       }
-      add(new THREE.SphereGeometry(0.115, 8, 6), dark, 0, 1.06, 0.02);
-      add(new THREE.ConeGeometry(0.17, 0.42, 8), armor, 0, 1.22, 0);
+      add(new THREE.BoxGeometry(0.34, 0.07, 0.24), dark, 0, 0.8, 0);
+      add(new THREE.BoxGeometry(0.06, 0.08, 0.03), trim, 0, 0.8, 0.13);
+      ball(0.16, dark, 0, 1.0, 0, [0.92, 1.18, 0.7]);
+      add(new THREE.BoxGeometry(0.2, 0.22, 0.04), armor, 0, 1.04, 0.12);
+      add(new THREE.BoxGeometry(0.05, 0.44, 0.03), trim, 0.06, 0.98, 0.13, { rot: [0, 0, -0.45] });
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.022, 6, 6), eye, side * 0.045, 1.07, 0.1);
+        ball(0.075, dark, side * 0.19, 1.15, 0, [1, 0.9, 1]);
+        add(new THREE.CylinderGeometry(0.05, 0.045, 0.12, 8), armor, side * 0.24, 0.8, 0.02);
       }
-      const bow = add(new THREE.TorusGeometry(0.3, 0.018, 5, 18, Math.PI), trim, -0.31, 0.85, 0.06);
-      bow.rotation.z = -Math.PI / 2;
-      bow.rotation.y = 0.15;
-      add(new THREE.CylinderGeometry(0.006, 0.006, 0.6, 4), dark, -0.31, 0.85, 0.06);
-      const quiver = add(new THREE.CylinderGeometry(0.06, 0.05, 0.32, 6), dark, 0.2, 0.92, -0.15);
-      quiver.rotation.z = -0.35;
-      height = 1.42;
+      add(new THREE.CapsuleGeometry(0.045, 0.3, 4, 8), dark, -0.23, 0.94, 0);
+      add(new THREE.CapsuleGeometry(0.045, 0.26, 4, 8), dark, 0.26, 1.0, 0.08, { rot: [-0.7, 0, 0] });
+      ball(0.05, dark, 0.34, 1.0, 0.16);
+      add(new THREE.TorusGeometry(0.42, 0.018, 5, 18, Math.PI), trim, 0.36, 1.0, 0.18, {
+        rot: [0, Math.PI / 2, Math.PI / 2],
+      });
+      add(new THREE.CylinderGeometry(0.004, 0.004, 0.84, 4), dark, 0.36, 1.0, 0.18);
+      add(new THREE.CylinderGeometry(0.008, 0.008, 0.6, 4), dark, 0.36, 1.0, 0.5, { rot: [Math.PI / 2, 0, 0] });
+      add(new THREE.ConeGeometry(0.02, 0.08, 4), trim, 0.36, 1.0, 0.82, { rot: [Math.PI / 2, 0, 0] });
+      add(new THREE.CylinderGeometry(0.05, 0.045, 0.42, 8), dark, -0.12, 1.1, -0.14, { rot: [0, 0, 0.25] });
+      add(new THREE.ConeGeometry(0.02, 0.04, 4), trim, -0.11, 1.36, -0.13);
+      add(new THREE.ConeGeometry(0.16, 0.36, 10), armor, 0, 1.4, 0);
+      ball(0.11, dark, 0, 1.3, 0);
+      add(new THREE.BoxGeometry(0.2, 0.14, 0.05), dark, 0, 1.27, 0.13);
+      for (const side of [-1, 1]) {
+        add(new THREE.SphereGeometry(0.02, 6, 6), eye, side * 0.05, 1.31, 0.165);
+      }
+      height = 1.6;
     } else {
       for (const side of [-1, 1]) {
-        add(new THREE.CylinderGeometry(0.06, 0.05, 0.4, 6), dark, side * 0.09, 0.2, 0);
-        add(new THREE.BoxGeometry(0.14, 0.08, 0.24), dark, side * 0.09, 0.04, 0.04);
+        add(new THREE.CapsuleGeometry(0.07, 0.4, 4, 8), cloth, side * 0.11, 0.42, 0);
+        add(new THREE.CylinderGeometry(0.085, 0.075, 0.36, 8), armor, side * 0.11, 0.38, 0);
+        add(new THREE.BoxGeometry(0.16, 0.16, 0.3), dark, side * 0.11, 0.08, 0.05);
       }
-      add(new THREE.CylinderGeometry(0.16, 0.21, 0.5, 8), armor, 0, 0.62, 0);
-      add(new THREE.TorusGeometry(0.185, 0.025, 4, 12), trim, 0, 0.4, 0).rotation.x = Math.PI / 2;
+      ball(0.17, dark, 0, 0.8, 0, [1.1, 0.6, 0.85]);
       for (const side of [-1, 1]) {
-        add(new THREE.SphereGeometry(0.12, 8, 6), trim, side * 0.255, 0.82, 0);
-        const arm = add(new THREE.CylinderGeometry(0.045, 0.04, 0.4, 6), dark, side * 0.32, 0.6, 0.03);
-        arm.rotation.z = side * 0.18;
+        add(new THREE.BoxGeometry(0.13, 0.22, 0.04), armor, side * 0.1, 0.66, 0.14, { rot: [0, 0, -side * 0.08] });
       }
-      add(new THREE.SphereGeometry(0.13, 10, 8), armor, 0, 0.99, 0);
-      add(new THREE.BoxGeometry(0.17, 0.035, 0.03), eye, 0, 1.0, 0.12);
-      const shaft = add(new THREE.CylinderGeometry(0.016, 0.016, 1.45, 5), dark, 0.37, 0.8, 0.03);
-      shaft.rotation.z = 0.08;
-      const tip = add(new THREE.ConeGeometry(0.05, 0.2, 5), trim, 0.43, 1.58, 0.03);
-      tip.rotation.z = 0.08;
-      height = 1.22;
+      ball(0.19, armor, 0, 1.0, 0, [1.05, 1.1, 0.8]);
+      add(new THREE.BoxGeometry(0.06, 0.3, 0.03), trim, 0, 1.0, 0.16);
+      add(new THREE.BoxGeometry(0.3, 0.05, 0.04), trim, 0, 0.84, 0.14);
+      for (const side of [-1, 1]) {
+        ball(0.1, armor, side * 0.22, 1.16, 0, [1, 0.8, 1]);
+        add(new THREE.ConeGeometry(0.035, 0.12, 5), trim, side * 0.22, 1.27, 0, { rot: [0, 0, -side * 0.25] });
+        add(new THREE.CapsuleGeometry(0.05, 0.3, 4, 8), dark, side * 0.26, 0.92, 0, { rot: [0, 0, -side * 0.1] });
+        ball(0.06, armor, side * 0.28, 0.7, 0.03);
+      }
+      add(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 8), dark, 0, 1.23, 0);
+      ball(0.13, armor, 0, 1.33, 0, [0.95, 1.08, 1.05]);
+      add(new THREE.BoxGeometry(0.16, 0.09, 0.07), dark, 0, 1.3, 0.1);
+      add(new THREE.BoxGeometry(0.14, 0.016, 0.02), eye, 0, 1.33, 0.14);
+      add(new THREE.ConeGeometry(0.03, 0.2, 5), trim, 0, 1.52, -0.02);
+      add(new THREE.BoxGeometry(0.3, 0.4, 0.04), armor, -0.2, 0.9, 0.2);
+      ball(0.05, trim, -0.2, 0.9, 0.23);
+      add(new THREE.BoxGeometry(0.035, 0.52, 0.06), trim, 0.32, 1.0, 0.1, { rot: [0.25, 0, 0] });
+      add(new THREE.BoxGeometry(0.14, 0.03, 0.05), dark, 0.32, 0.74, 0.1);
+      add(new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6), dark, 0.32, 0.68, 0.1);
+      height = 1.5;
     }
 
     const flashMaterials = [
       { material: armor, baseEmissive: armor.emissive.clone(), baseIntensity: 0.35 },
       { material: dark, baseEmissive: dark.emissive.clone(), baseIntensity: 0.35 },
       { material: trim, baseEmissive: trim.emissive.clone(), baseIntensity: 0.45 },
+      { material: cloth, baseEmissive: cloth.emissive.clone(), baseIntensity: 0 },
     ];
     return { group, flashMaterials, height };
   }
