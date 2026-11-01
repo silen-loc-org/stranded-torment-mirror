@@ -2296,7 +2296,9 @@ export class BattleView {
   buildHeroUnit(unit, source) {
     const group = new THREE.Group();
     const color = new THREE.Color(unit.color);
-    group.rotation.y = -Math.PI / 2;
+    // Authored heroines share the procedural figures' local +z front. Allies
+    // deploy on the west, so turn them east to look at the Torment, not the gate.
+    group.rotation.y = Math.PI / 2;
 
     // A soft contact shadow grounds the model on the lit tiles.
     const shadow = new THREE.Mesh(
