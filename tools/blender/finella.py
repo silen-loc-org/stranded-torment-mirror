@@ -25,30 +25,33 @@ from export_glb import export_scene  # noqa: E402  (needs Blender's sys.path)
 from rig import rig_character  # noqa: E402  (needs Blender's sys.path)
 from hero_parts import (  # noqa: E402  (needs Blender's sys.path)
     box,
+    capsule,
     cylinder,
     group,
     limb,
     material,
     mesh_object,
     revolve,
+    sculpted_head,
     sphere,
+    subdivide,
     torus,
     tube,
 )
 
-SKIN = (0.82, 0.64, 0.54)
-HAIR = (0.10, 0.07, 0.09)
-HAIR_SHADE = (0.20, 0.12, 0.11)
-LEATHER = (0.14, 0.11, 0.13)
-LEATHER_LIGHT = (0.30, 0.23, 0.21)
-CLOTH = (0.075, 0.085, 0.115)
-CLOTH_DEEP = (0.045, 0.05, 0.07)
-GOLD = (0.82, 0.60, 0.22)
-STEEL = (0.74, 0.78, 0.84)
+SKIN = (0.80, 0.77, 0.80)
+HAIR = (0.025, 0.022, 0.03)
+HAIR_SHADE = (0.05, 0.04, 0.06)
+LEATHER = (0.035, 0.03, 0.04)
+LEATHER_LIGHT = (0.08, 0.065, 0.075)
+CLOTH = (0.02, 0.022, 0.03)
+CLOTH_DEEP = (0.01, 0.01, 0.015)
+GOLD = (0.30, 0.22, 0.12)
+STEEL = (0.30, 0.32, 0.36)
 BLOOD = (0.55, 0.08, 0.11)
-EYE = (0.07, 0.04, 0.04)
-IRIS = (0.82, 0.43, 0.10)
-LIPS = (0.48, 0.24, 0.26)
+EYE = (0.02, 0.01, 0.01)
+IRIS = (0.55, 0.04, 0.06)
+LIPS = (0.22, 0.05, 0.07)
 
 
 def cape(name, mat, *, top_z=1.27, bottom_z=0.42, top_width=0.22, bottom_width=0.29):
@@ -146,6 +149,21 @@ def dagger(name, hand, direction, length, *, steel, gold, grip):
     return parts
 
 
+def HOOD_EDGE(phi):
+    """Lower limit (radians from the crown) of the hood: brow at the front, nape at the back."""
+    return math.radians(96 + 34 * math.sin(phi))
+
+
+def HAIR_EDGE(phi):
+    """Lower limit of the hair shell: rises over the forehead and drops at the nape."""
+    return math.radians(95.5 + 22.5 * math.sin(phi))
+
+
+# Soft cloth and the hair shell get one Catmull-Clark pass so their seams round
+# off. Limbs stay as tapered primitives: subdividing their open ends pinches them.
+ORGANIC = ("Tunic", "Bodice", "Bust", "Cowl", "Hood", "Hair Crown", "Pouch")
+
+
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -156,8 +174,8 @@ def build():
     leather_light = material("Finella Leather Light", LEATHER_LIGHT, roughness=0.62)
     cloth = material("Finella Cloak", CLOTH, roughness=0.82)
     cloth_deep = material("Finella Cloak Deep", CLOTH_DEEP, roughness=0.86)
-    gold = material("Finella Gold", GOLD, metallic=0.8, roughness=0.28)
-    steel = material("Finella Steel", STEEL, metallic=0.92, roughness=0.2)
+    gold = material("Finella Gold", GOLD, metallic=0.85, roughness=0.36)
+    steel = material("Finella Steel", STEEL, metallic=0.9, roughness=0.26)
     blood = material(
         "Finella Blood Light",
         BLOOD,
@@ -171,8 +189,8 @@ def build():
         "Finella Iris",
         IRIS,
         roughness=0.24,
-        emission=(0.45, 0.20, 0.02),
-        emission_strength=0.7,
+        emission=(0.7, 0.05, 0.06),
+        emission_strength=0.9,
     )
     lips = material("Finella Lips", LIPS, roughness=0.58)
 
@@ -187,8 +205,8 @@ def build():
         hip = Vector(hip)
         knee = Vector(knee)
         ankle = Vector(ankle)
-        parts.append(limb(f"Finella Thigh {label}", hip, knee, 0.072, 0.053, leather, vertices=12))
-        parts.append(limb(f"Finella Calf {label}", knee, ankle, 0.053, 0.039, leather, vertices=12))
+        parts.append(capsule(f"Finella Thigh {label}", hip, knee, 0.072, 0.053, leather, bulge=0.12, bulge_at=0.3))
+        parts.append(capsule(f"Finella Calf {label}", knee, ankle, 0.053, 0.039, leather, bulge=0.14, bulge_at=0.3))
         parts.append(
             sphere(
                 f"Finella Knee Guard {label}",
@@ -374,40 +392,38 @@ def build():
     cowl.location.y = 0.012
     parts.append(cowl)
     parts.append(
-        sphere(
+        sculpted_head(
             "Finella Hood",
-            (0, 0.072, 1.535),
-            0.145,
+            (0, 0.012, 1.49),
+            (0.13, 0.126, 0.148),
             cloth,
-            scale=(1.06, 1.05, 1.05),
-            segments=28,
-            rings=18,
+            jaw=0.0,
+            cheek=0.0,
+            brow=0.0,
+            chin=0.0,
+            edge=HOOD_EDGE,
+            ripple=0.035,
+            rings=20,
+            sides=40,
         )
     )
-    parts.append(
-        limb(
-            "Finella Hood Tip",
-            (0, 0.12, 1.63),
-            (0, 0.245, 1.70),
-            0.052,
-            0.004,
-            cloth_deep,
-            vertices=8,
+    rim_points = []
+    for index in range(10):
+        phi = 2 * math.pi * index / 10
+        theta = HOOD_EDGE(phi)
+        rim_points.append(
+            (
+                0.13 * math.sin(theta) * math.cos(phi),
+                0.012 + 0.126 * math.sin(theta) * math.sin(phi) - 0.004,
+                1.49 + 0.148 * math.cos(theta),
+            )
         )
-    )
+    rim_points.append(rim_points[0])
     parts.append(
         tube(
             "Finella Hood Rim",
-            [
-                (-0.122, -0.058, 1.438),
-                (-0.136, -0.052, 1.528),
-                (-0.085, -0.064, 1.603),
-                (0, -0.058, 1.632),
-                (0.085, -0.064, 1.603),
-                (0.136, -0.052, 1.528),
-                (0.122, -0.058, 1.438),
-            ],
-            [0.009, 0.011, 0.011, 0.011, 0.011, 0.011, 0.009],
+            rim_points,
+            [0.008] * len(rim_points),
             cloth_deep,
             sides=5,
         )
@@ -418,9 +434,7 @@ def build():
 
     # Neck and an angular, watchful face.
     parts.append(cylinder("Finella Neck", (0, 0, 1.345), 0.04, 0.11, skin, vertices=20))
-    parts.append(sphere("Finella Head", (0, -0.005, 1.485), 0.109, skin, scale=(1.0, 0.97, 1.16)))
-    parts.append(sphere("Finella Jaw", (0, -0.018, 1.415), 0.088, skin, scale=(0.91, 0.94, 0.76), segments=20, rings=14))
-    parts.append(sphere("Finella Chin", (0, -0.084, 1.389), 0.029, skin, scale=(1.02, 0.85, 0.95), segments=14, rings=10))
+    parts.append(sculpted_head("Finella Head", (0, -0.005, 1.485), (0.108, 0.106, 0.128), skin, rings=26, sides=40))
     for side in (-1, 1):
         parts.append(
             sphere(
@@ -479,6 +493,18 @@ def build():
                 rings=6,
             )
         )
+        # Upper lid: a thin skin cap over the top of the eye that makes the gaze read.
+        parts.append(
+            sphere(
+                f"Finella Eyelid {label}",
+                (side * 0.044, -0.113, 1.5),
+                0.0255,
+                skin,
+                scale=(1.45, 0.42, 0.46),
+                segments=18,
+                rings=10,
+            )
+        )
         parts.append(
             sphere(
                 f"Finella Lash {label}",
@@ -529,7 +555,22 @@ def build():
     parts.append(sphere("Finella Lower Lip", (0, -0.121, 1.413), 0.0125, lips, scale=(1.25, 0.38, 0.4), segments=14, rings=10))
 
     # Hair under the hood: a crown, swept bangs, and a braid over one shoulder.
-    parts.append(sphere("Finella Hair Crown", (0, 0.012, 1.55), 0.124, hair, scale=(1.03, 1.0, 1.0)))
+    # The hair shell covers the crown and back of the head and stops above the brow.
+    parts.append(
+        sculpted_head(
+            "Finella Hair Crown",
+            (0, 0.004, 1.49),
+            (0.12, 0.114, 0.14),
+            hair,
+            jaw=0.0,
+            cheek=0.0,
+            brow=0.0,
+            chin=0.0,
+            edge=HAIR_EDGE,
+            rings=18,
+            sides=40,
+        )
+    )
     for side, label in ((-1, "L"), (1, "R")):
         parts.append(
             tube(
@@ -581,10 +622,10 @@ def build():
         elbow = Vector(arm["elbow"])
         hand = Vector(arm["hand"])
         parts.append(
-            limb(f"Finella Upper Arm {label}", shoulder, elbow, 0.073, 0.05, leather, vertices=12)
+            capsule(f"Finella Upper Arm {label}", shoulder, elbow, 0.073, 0.05, leather, bulge=0.1, bulge_at=0.3)
         )
         parts.append(
-            limb(f"Finella Forearm {label}", elbow, hand, 0.05, 0.036, leather_light, vertices=10)
+            capsule(f"Finella Forearm {label}", elbow, hand, 0.05, 0.036, leather_light, bulge=0.08, bulge_at=0.25)
         )
         parts.append(
             sphere(
@@ -644,6 +685,9 @@ def build():
     ):
         parts.append(sphere(f"Finella Blood Mote {index + 1}", (x, y, z), size, blood, segments=10, rings=8))
 
+    for part in parts:
+        if part.type == "MESH" and any(key in part.name for key in ORGANIC):
+            subdivide(part, 1)
     return group(parts, "Finella")
 
 

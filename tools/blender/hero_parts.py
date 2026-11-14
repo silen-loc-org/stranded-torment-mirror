@@ -221,3 +221,130 @@ def revolve(name, profile, mat, *, cols=48, y_scale=1.0, ripple=0.0, wave=0.0, t
         solidify.thickness = thickness
         solidify.offset = 0.0
     return obj
+
+
+def subdivide(obj, levels=1):
+    """Round an organic primitive with Catmull-Clark; applied on export."""
+    mod = obj.modifiers.new(f"{obj.name} Subdivision", "SUBSURF")
+    mod.levels = levels
+    mod.render_levels = levels
+    return obj
+
+
+def sculpted_head(name, center, radii, mat, *, jaw=0.22, cheek=0.012, brow=0.01, chin=0.018,
+                  theta_max=math.pi, edge=None, ripple=0.0, rings=22, sides=36):
+    """A head shaped by an ellipsoid with a tapered jaw, cheekbones, brow and chin.
+
+    The crown is always closed. `theta_max` below pi leaves the lower edge open,
+    which is how the hair shell and hood are built to sit over the head. `edge`
+    may be a function of the azimuth `phi` that returns the lower limit for that
+    column, so the opening can rise over the forehead and fall at the nape.
+    """
+    rx, ry, rz = radii
+    cx, cy, cz = center
+    closed = theta_max >= math.pi - 1e-6 and edge is None
+    limit = edge or (lambda phi: theta_max)
+    lat_end = rings if closed else rings + 1
+    verts = [(cx, cy, cz + rz)]  # crown pole, index 0
+    for i in range(1, lat_end):
+        for j in range(sides):
+            phi = 2 * math.pi * j / sides
+            theta = limit(phi) * i / rings
+            t = math.cos(theta)
+            s_theta = math.sin(theta)
+            sn = min(1.0, max(0.0, (0.1 - t) / 1.1))
+            width = 1.0 - jaw * sn ** 1.6
+            cos_p = math.cos(phi)
+            sin_p = math.sin(phi)
+            # Cloth folds: vertical creases that fade toward the crown.
+            fold = 1 + ripple * math.sin(9 * phi + 2 * theta) * (1 - t * t * 0.5)
+            x_ext = (width + cheek * math.exp(-((t + 0.02) / 0.32) ** 2)) * fold
+            x = rx * s_theta * cos_p * x_ext
+            y = ry * s_theta * sin_p * fold
+            if sin_p < 0:
+                front = -sin_p
+                y -= brow * math.exp(-((t - 0.28) / 0.13) ** 2) * front * front
+                y -= chin * math.exp(-((t + 0.78) / 0.22) ** 2) * front * front
+            verts.append((cx + x, cy + y, cz + rz * t))
+    rings_built = lat_end - 1
+    faces = []
+    for j in range(sides):
+        faces.append((0, 1 + (j + 1) % sides, 1 + j))
+    for ring in range(rings_built - 1):
+        for j in range(sides):
+            a = 1 + ring * sides + j
+            b = 1 + ring * sides + (j + 1) % sides
+            faces.append((a, b, b + sides, a + sides))
+    if closed:
+        bottom = len(verts)
+        verts.append((cx, cy, cz - rz))
+        base = 1 + (rings_built - 1) * sides
+        for j in range(sides):
+            faces.append((bottom, base + j, base + (j + 1) % sides))
+    return mesh_object(name, verts, faces, mat)
+
+
+def capsule(name, start, end, radius_start, radius_end, mat, *, sides=14, rings=8, bulge=0.0, bulge_at=0.35):
+    """A tapered limb with hemispherical ends and an optional muscle bulge.
+
+    Unlike `limb`, the ends are closed by rounded caps rather than flat cones, so a
+    later Catmull-Clark pass or a bent joint does not pinch them.
+    """
+    start = Vector(start)
+    end = Vector(end)
+    direction = end - start
+    length = direction.length
+    d = direction.normalized()
+    helper = Vector((0, 0, 1)) if abs(d.z) < 0.9 else Vector((1, 0, 0))
+    u = d.cross(helper).normalized()
+    v = d.cross(u).normalized()
+
+    # Stations along the axis: (position, radius, is_pole). Caps use a quarter circle.
+    stations = []
+    cap = 4
+    for k in range(cap, 0, -1):
+        a = (math.pi / 2) * k / cap
+        stations.append((-radius_start * math.sin(a), radius_start * math.cos(a), k == cap))
+    for r in range(rings + 1):
+        t = r / rings
+        bump = 1 + bulge * math.exp(-((t - bulge_at) / 0.28) ** 2)
+        stations.append((length * t, (radius_start + (radius_end - radius_start) * t) * bump, False))
+    for k in range(1, cap + 1):
+        a = (math.pi / 2) * k / cap
+        stations.append((length + radius_end * math.sin(a), radius_end * math.cos(a), k == cap))
+
+    verts = []
+    rings_idx = []
+    for pos, radius, pole in stations:
+        center = start + d * pos
+        if pole or radius < 1e-6:
+            rings_idx.append([len(verts)])
+            verts.append(tuple(center))
+            continue
+        indices = []
+        for side in range(sides):
+            angle = 2 * math.pi * side / sides
+            offset = (u * math.cos(angle) + v * math.sin(angle)) * radius
+            indices.append(len(verts))
+            verts.append(tuple(center + offset))
+        rings_idx.append(indices)
+
+    faces = []
+    for ring in range(len(rings_idx) - 1):
+        a_ring = rings_idx[ring]
+        b_ring = rings_idx[ring + 1]
+        if len(a_ring) == 1 and len(b_ring) == 1:
+            continue
+        if len(a_ring) == 1:
+            pole = a_ring[0]
+            for side in range(sides):
+                faces.append((pole, b_ring[side], b_ring[(side + 1) % sides]))
+        elif len(b_ring) == 1:
+            pole = b_ring[0]
+            for side in range(sides):
+                faces.append((pole, a_ring[(side + 1) % sides], a_ring[side]))
+        else:
+            for side in range(sides):
+                nxt = (side + 1) % sides
+                faces.append((a_ring[side], a_ring[nxt], b_ring[nxt], b_ring[side]))
+    return mesh_object(name, verts, faces, mat)
